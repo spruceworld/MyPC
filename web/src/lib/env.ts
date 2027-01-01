@@ -4,7 +4,7 @@ export const SUPABASE_PUBLISHABLE_KEY = process.env.NEXT_PUBLIC_SUPABASE_PUBLISH
 
 export const AGENT_DOWNLOAD_URL =
   process.env.NEXT_PUBLIC_AGENT_DOWNLOAD_URL ||
-  (SUPABASE_URL ? `${SUPABASE_URL}/storage/v1/object/public/downloads/mypc-agent.exe` : "");
+  (SUPABASE_URL ? `${SUPABASE_URL}/storage/v1/object/public/downloads/MyPC-Setup.exe` : "");
 
 export function assertSupabaseEnv() {
   if (!SUPABASE_URL || !SUPABASE_PUBLISHABLE_KEY) {

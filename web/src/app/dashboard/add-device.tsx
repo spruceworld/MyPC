@@ -64,8 +64,7 @@ export function AddDevice({
   }
 
   const pretty = pairing ? `${pairing.code.slice(0, 4)}-${pairing.code.slice(4)}` : "";
-  const shortLink = pairing && typeof window !== "undefined" ? `${window.location.origin}/get/${pretty}` : "";
-  const downloadUrl = pairing ? setupDownloadUrl(pairing.code) : "";
+  const downloadUrl = setupDownloadUrl();
   const left = pairing ? Math.max(0, Math.round((pairing.expiresAt - now) / 1000)) : 0;
 
   return (
@@ -116,48 +115,51 @@ export function AddDevice({
             <li className="flex gap-3">
               <Step n={1} />
               <div className="flex-1 space-y-2">
-                <p>On the PC, open this link in any browser:</p>
-                <button
-                  onClick={() => {
-                    navigator.clipboard?.writeText(shortLink);
-                    setCopied(true);
-                    setTimeout(() => setCopied(false), 1500);
-                  }}
-                  className="flex w-full items-center justify-between gap-3 rounded-lg border border-line bg-panel px-4 py-3 text-left font-mono text-[15px]"
-                >
-                  <span className="break-all">{shortLink.replace(/^https?:\/\//, "")}</span>
-                  <Copy className={`size-4 shrink-0 ${copied ? "text-accent" : "text-muted"}`} />
-                </button>
-                {MS_STORE_ID && (
-                  <a
-                    href={`https://apps.microsoft.com/detail/${MS_STORE_ID}`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className={`${ghostButton} h-9 text-sm`}
-                  >
-                    <Store className="size-4" /> Get it from Microsoft Store
-                  </a>
-                )}
-                {downloadUrl && (
-                  <a href={downloadUrl} className={`${ghostButton} h-9 text-sm`}>
-                    <Download className="size-4" /> Already on the PC? Download MyPC Setup
-                  </a>
-                )}
+                <p>On the PC, download and run MyPC.</p>
+                <div className="flex flex-wrap gap-2">
+                  {downloadUrl ? (
+                    <a href={downloadUrl} className={`${primaryButton} h-10 text-sm`}>
+                      <Download className="size-4" /> Download MyPC for Windows
+                    </a>
+                  ) : (
+                    <p className="text-sm text-warn">No download URL configured.</p>
+                  )}
+                  {MS_STORE_ID && (
+                    <a
+                      href={`https://apps.microsoft.com/detail/${MS_STORE_ID}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className={`${ghostButton} h-10 text-sm`}
+                    >
+                      <Store className="size-4" /> Microsoft Store
+                    </a>
+                  )}
+                </div>
+                <p className="text-xs text-muted">
+                  Windows 10 or 11 · no admin rights needed. If Windows shows “Windows protected your PC”, choose More
+                  info → Run anyway (only once).
+                </p>
               </div>
             </li>
             <li className="flex gap-3">
               <Step n={2} />
               <div className="flex-1 space-y-2">
-                <p>Run MyPC Setup. It connects by itself.</p>
-                <p className="text-sm text-muted">
-                  If it asks for a code, enter <span className="font-mono text-text">{pretty}</span>.{" "}
-                  {left > 0
-                    ? `Valid for ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}.`
-                    : "Expired: close and try again."}
-                </p>
+                <p>Type this code into the MyPC window:</p>
+                <button
+                  onClick={() => {
+                    navigator.clipboard?.writeText(pairing.code);
+                    setCopied(true);
+                    setTimeout(() => setCopied(false), 1500);
+                  }}
+                  className="flex w-full items-center justify-between rounded-lg border border-line bg-panel px-4 py-3 font-mono text-3xl tracking-[0.2em]"
+                >
+                  {pretty}
+                  <Copy className={`size-4 ${copied ? "text-accent" : "text-muted"}`} />
+                </button>
                 <p className="text-xs text-muted">
-                  Until MyPC is code-signed, Windows may say “Windows protected your PC”: choose More info → Run anyway.
-                  You only do this once.
+                  {left > 0
+                    ? `Valid for ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`
+                    : "Expired. Close and try again."}
                 </p>
               </div>
             </li>
