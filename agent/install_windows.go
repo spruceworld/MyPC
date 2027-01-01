@@ -3,7 +3,6 @@
 package main
 
 import (
-	"bufio"
 	"errors"
 	"fmt"
 	"io"
@@ -15,7 +14,6 @@ import (
 	"syscall"
 	"time"
 	"unicode/utf16"
-	"unsafe"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
@@ -98,10 +96,44 @@ func installAndLaunch(p Paths) error {
 		return fmt.Errorf("autostart: %w", err)
 	}
 
+	registerInstalledApp(p)
+
 	if agentRunning() {
 		return nil
 	}
 	return startDetached(p.Binary, "--background")
+}
+
+const uninstallKeyPath = `Software\Microsoft\Windows\CurrentVersion\Uninstall\MyPC`
+
+// registerInstalledApp lists MyPC under Settings > Apps > Installed apps (per
+// user, no admin rights) and adds a Start menu shortcut to the dashboard.
+func registerInstalledApp(p Paths) {
+	if k, _, err := registry.CreateKey(registry.CURRENT_USER, uninstallKeyPath, registry.SET_VALUE); err == nil {
+		size := uint32(0)
+		if st, err := os.Stat(p.Binary); err == nil {
+			size = uint32(st.Size() / 1024)
+		}
+		_ = k.SetStringValue("DisplayName", "MyPC")
+		_ = k.SetStringValue("DisplayVersion", version)
+		_ = k.SetStringValue("Publisher", "Aarit Poddar")
+		_ = k.SetStringValue("DisplayIcon", p.Binary+",0")
+		_ = k.SetStringValue("InstallLocation", p.Dir)
+		_ = k.SetStringValue("UninstallString", fmt.Sprintf(`"%s" --uninstall`, p.Binary))
+		_ = k.SetStringValue("URLInfoAbout", siteURL)
+		_ = k.SetDWordValue("EstimatedSize", size)
+		_ = k.SetDWordValue("NoModify", 1)
+		_ = k.SetDWordValue("NoRepair", 1)
+		k.Close()
+	}
+	if siteURL != "" {
+		_ = os.WriteFile(startMenuShortcut(), []byte(fmt.Sprintf(
+			"[InternetShortcut]\r\nURL=%s/dashboard\r\nIconFile=%s\r\nIconIndex=0\r\n", siteURL, p.Binary)), 0o644)
+	}
+}
+
+func startMenuShortcut() string {
+	return filepath.Join(os.Getenv("APPDATA"), `Microsoft\Windows\Start Menu\Programs\MyPC.url`)
 }
 
 func startDetached(path string, args ...string) error {
@@ -141,6 +173,8 @@ func uninstallAgent(p Paths, cfg Config) error {
 		k.Close()
 	}
 	_ = runHidden("schtasks.exe", "/Delete", "/TN", wakeTaskName, "/F")
+	_ = registry.DeleteKey(registry.CURRENT_USER, uninstallKeyPath)
+	_ = os.Remove(startMenuShortcut())
 	if err := removeConfig(p); err != nil {
 		return err
 	}
@@ -257,70 +291,4 @@ func runWakePing(p Paths) {
 		procSetThreadExecutionState.Call(esSystemRequired)
 		time.Sleep(15 * time.Second)
 	}
-}
-
-// ---------------------------------------------------------------------------
-// A console window for the one-time pairing prompt. The agent is built as a
-// GUI program (no console at sign-in), so it opens one only when needed.
-// ---------------------------------------------------------------------------
-
-var (
-	procAllocConsole    = kernel32.NewProc("AllocConsole")
-	procFreeConsole     = kernel32.NewProc("FreeConsole")
-	procSetConsoleTitle = kernel32.NewProc("SetConsoleTitleW")
-)
-
-type console struct {
-	in  *bufio.Reader
-	out io.Writer
-	fin *os.File
-	fo  *os.File
-}
-
-func openConsole(title string) *console {
-	procAllocConsole.Call()
-	t, _ := windows.UTF16PtrFromString(title)
-	procSetConsoleTitle.Call(uintptr(unsafe.Pointer(t)))
-	c := &console{out: io.Discard, in: bufio.NewReader(strings.NewReader(""))}
-	if fin, err := os.OpenFile("CONIN$", os.O_RDWR, 0); err == nil {
-		c.fin, c.in = fin, bufio.NewReader(fin)
-	}
-	if fo, err := os.OpenFile("CONOUT$", os.O_RDWR, 0); err == nil {
-		c.fo, c.out = fo, fo
-	}
-	return c
-}
-
-func (c *console) Println(s string) { fmt.Fprintln(c.out, s) }
-
-func (c *console) Prompt(s string) string {
-	fmt.Fprint(c.out, s)
-	line, _ := c.in.ReadString('\n')
-	return strings.TrimSpace(line)
-}
-
-// Pause keeps the window open long enough to read the result.
-func (c *console) Pause() {
-	fmt.Fprintln(c.out, "")
-	fmt.Fprint(c.out, "  Press Enter to close (closes by itself in 15 seconds).")
-	done := make(chan struct{})
-	go func() {
-		_, _ = c.in.ReadString('\n')
-		close(done)
-	}()
-	select {
-	case <-done:
-	case <-time.After(15 * time.Second):
-	}
-}
-
-func (c *console) Close() error {
-	if c.fin != nil {
-		c.fin.Close()
-	}
-	if c.fo != nil {
-		c.fo.Close()
-	}
-	procFreeConsole.Call()
-	return nil
 }
