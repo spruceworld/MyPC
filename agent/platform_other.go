@@ -57,6 +57,9 @@ func defaultPaths() (Paths, error) {
 }
 
 func singleInstance() (func(), bool) { return func() {}, true }
+func isPackaged() bool               { return false }
+func agentRunning() bool             { return false }
+func openDashboard(Config)           {}
 func runWakePing(Paths)              {}
 func say(msg string)                 { fmt.Fprintln(os.Stderr, msg) }
 func installAndLaunch(p Paths) error {

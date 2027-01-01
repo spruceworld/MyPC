@@ -173,6 +173,10 @@ func uninstallAgent(p Paths, cfg Config) error {
 		k.Close()
 	}
 	_ = runHidden("schtasks.exe", "/Delete", "/TN", wakeTaskName, "/F")
+	if isPackaged() {
+		// The Store owns the app itself; just forget the pairing.
+		return removeConfig(p)
+	}
 	_ = registry.DeleteKey(registry.CURRENT_USER, uninstallKeyPath)
 	_ = os.Remove(startMenuShortcut())
 	if err := removeConfig(p); err != nil {
@@ -244,7 +248,7 @@ func (w *winPlatform) SetWakeChecks(enabled bool) error {
 	}
 
 	// schtasks wants the XML as UTF-16 with a byte order mark.
-	xml := fmt.Sprintf(wakeTaskXML, xmlEscape(w.paths.Binary))
+	xml := fmt.Sprintf(wakeTaskXML, xmlEscape(launchTarget(w.paths)))
 	u := utf16.Encode([]rune(xml))
 	buf := make([]byte, 2+2*len(u))
 	buf[0], buf[1] = 0xFF, 0xFE
@@ -284,7 +288,7 @@ func (w *winPlatform) WakeChecksEnabled() bool {
 func runWakePing(p Paths) {
 	if !agentRunning() {
 		if _, err := os.Stat(p.Config); err == nil {
-			_ = startDetached(p.Binary, "--background")
+			_ = startDetached(launchTarget(p), "--background")
 		}
 	}
 	for i := 0; i < 6; i++ {

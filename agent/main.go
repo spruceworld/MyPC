@@ -33,6 +33,10 @@ func main() {
 	)
 	flag.Parse()
 
+	// Inside a Microsoft Store (MSIX) package, Windows owns installing,
+	// starting at sign-in and uninstalling; the agent just runs.
+	store := isPackaged()
+
 	paths, err := defaultPaths()
 	if err != nil {
 		fatal(err)
@@ -69,7 +73,7 @@ func main() {
 		if err != nil {
 			fatal(err)
 		}
-		if !*foreground {
+		if !*foreground && !store {
 			if err := installAndLaunch(paths); err != nil {
 				fatal(err)
 			}
@@ -84,7 +88,12 @@ func main() {
 		_ = saveConfig(paths, cfg)
 	}
 
-	if !*background && !*foreground {
+	if store && !*background && !*foreground && agentRunning() {
+		// Opened from the Start menu while already running: show the dashboard.
+		openDashboard(cfg)
+		return
+	}
+	if !store && !*background && !*foreground {
 		// Opened again after setup (or a newer download): install this copy if
 		// it is newer and make sure the background agent is running.
 		if err := installAndLaunch(paths); err != nil {
