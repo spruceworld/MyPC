@@ -4,6 +4,8 @@ import { AGENT_DOWNLOAD_URL } from "./env";
 export function setupDownloadUrl(): string {
   if (!AGENT_DOWNLOAD_URL) return "";
   const u = new URL(AGENT_DOWNLOAD_URL);
-  u.searchParams.set("download", "MyPC-Setup.exe"); // Supabase Storage sets Content-Disposition from this
+  if (u.pathname.includes("/storage/v1/object/")) {
+    u.searchParams.set("download", "MyPC-Setup.exe"); // Supabase Storage names the file from this
+  }
   return u.toString();
 }

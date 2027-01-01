@@ -56,7 +56,7 @@ Import the repo with **Root Directory = `web`** and set:
 | `NEXT_PUBLIC_SUPABASE_URL` | `https://<project>.supabase.co` |
 | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | `sb_publishable_…` |
 | `SUPABASE_SECRET_KEY` | `sb_secret_…` (server only, for screenshot uploads) |
-| `NEXT_PUBLIC_AGENT_DOWNLOAD_URL` | optional. Defaults to the `downloads` bucket |
+| `NEXT_PUBLIC_AGENT_DOWNLOAD_URL` | optional. Defaults to the latest GitHub Release (`MyPC-Setup.exe`) |
 
 ### 3. Agent build (GitHub Actions)
 

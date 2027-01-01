@@ -2,9 +2,11 @@
 export const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
 export const SUPABASE_PUBLISHABLE_KEY = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ?? "";
 
+// The installer is published by the "Windows installer" workflow as the latest
+// GitHub Release of this repository.
 export const AGENT_DOWNLOAD_URL =
   process.env.NEXT_PUBLIC_AGENT_DOWNLOAD_URL ||
-  (SUPABASE_URL ? `${SUPABASE_URL}/storage/v1/object/public/downloads/MyPC-Setup.exe` : "");
+  "https://github.com/spruceworld/MyPC/releases/latest/download/MyPC-Setup.exe";
 
 export function assertSupabaseEnv() {
   if (!SUPABASE_URL || !SUPABASE_PUBLISHABLE_KEY) {
