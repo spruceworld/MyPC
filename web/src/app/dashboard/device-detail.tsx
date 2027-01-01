@@ -87,10 +87,16 @@ export function DeviceDetail({ device, commands, now, onBack, send, rename, remo
         )}
       </div>
 
+      {info.last_crash && (
+        <p className="text-xs text-muted" title={info.last_crash}>
+          MyPC recovered automatically from a problem on this PC.
+        </p>
+      )}
+
       {!reachable && (
-        <p className="rounded-lg border border-line px-4 py-3 text-sm text-muted">
-          The PC isn&apos;t connected. Commands wait up to 15 minutes, so a PC that wakes up (or has wake checks on)
-          will still run them.
+        <p className="rounded-lg border border-warn/40 px-4 py-3 text-sm text-muted">
+          <span className="font-medium text-warn">This PC isn&apos;t connected.</span> Power commands wait up to 15
+          minutes for it. Presses such as keys, media and volume are dropped after a minute so they never fire late.
         </p>
       )}
 

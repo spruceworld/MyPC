@@ -62,6 +62,8 @@ type ActionProps = {
  * long the round trip took. With `confirm`, the first tap arms it and a
  * second tap within 3 s fires.
  */
+const NO_REPLY_MS = 5000;
+
 export function Action({ icon, label, onRun, command, confirm, tone = "default", disabled, size = "md" }: ActionProps) {
   const [armed, setArmed] = useState(false);
   const [sending, setSending] = useState(false);
@@ -96,7 +98,12 @@ export function Action({ icon, label, onRun, command, confirm, tone = "default",
     }
   }
 
-  const busy = sending || command?.status === "pending" || command?.status === "delivered";
+  // A press the PC hasn't answered in a few seconds isn't "sending" any more:
+  // say so and let the tile be pressed again.
+  const waiting = command?.status === "pending" || command?.status === "delivered";
+  const age = command ? now - new Date(command.created_at).getTime() : 0;
+  const stuck = waiting && age > NO_REPLY_MS;
+  const busy = sending || (waiting && !stuck);
   const recent = command?.completed_at && now - new Date(command.completed_at).getTime() < 8000;
   const ok = recent && command?.status === "succeeded";
   const bad = err || (recent && (command?.status === "failed" || command?.status === "expired"));
@@ -104,6 +111,7 @@ export function Action({ icon, label, onRun, command, confirm, tone = "default",
 
   let note: ReactNode = null;
   if (busy) note = <span className="text-muted">sending</span>;
+  else if (stuck) note = <span className="text-warn">no reply</span>;
   else if (ok) note = <span className="text-accent">{ms != null ? `${ms} ms` : "done"}</span>;
   else if (bad) note = <span className="text-danger">failed</span>;
 
@@ -111,7 +119,13 @@ export function Action({ icon, label, onRun, command, confirm, tone = "default",
     <button
       onClick={click}
       disabled={disabled || sending}
-      title={bad ? (err ?? command?.error ?? statusText[command!.status]) : undefined}
+      title={
+        bad
+          ? (err ?? command?.error ?? statusText[command!.status])
+          : stuck
+            ? "The PC hasn't answered. It may be offline, asleep or starting up."
+            : undefined
+      }
       className={[
         "flex flex-col items-start justify-between gap-3 rounded-lg border p-3 text-left transition-colors active:bg-panel-2 disabled:opacity-40",
         size === "lg" ? "min-h-[104px]" : "min-h-[80px]",

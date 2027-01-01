@@ -13,7 +13,7 @@ import { useLiveData, useNow } from "./use-live-data";
 
 export function Dashboard() {
   const { user, devices, commands, error, send, rename, remove } = useLiveData();
-  const now = useNow();
+  const now = useNow(1000);
   const [selected, setSelected] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
 

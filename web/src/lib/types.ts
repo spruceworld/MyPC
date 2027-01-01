@@ -7,6 +7,7 @@ export type DeviceInfo = {
   memory?: { used_pct: number; total_mb: number };
   apps?: { id: string; name: string }[];
   wake_checks?: boolean;
+  last_crash?: string;
   user?: string;
 };
 

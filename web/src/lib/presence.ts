@@ -1,7 +1,8 @@
 import type { Device, Presence } from "./types";
 
-// The agent heartbeats every 30 s; allow three misses before calling it offline.
-const ONLINE_WINDOW_MS = 95_000;
+// Agents 2.1+ heartbeat every 15 s (older ones every 30 s). Call a PC offline
+// soon after it goes quiet, so presses aren't sent into the void.
+const ONLINE_WINDOW_MS = 50_000;
 const TRANSITION_WINDOW_MS = 180_000;
 
 export function presenceOf(d: Device, now: number): Presence {
