@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -60,6 +61,8 @@ func singleInstance() (func(), bool) { return func() {}, true }
 func isPackaged() bool               { return false }
 func agentRunning() bool             { return false }
 func openDashboard(Config)           {}
+func registerRestart()               {}
+func showConnected(cfg Config)       { log.Printf("connected as %q", cfg.DeviceName) }
 func runWakePing(Paths)              {}
 func say(msg string)                 { fmt.Fprintln(os.Stderr, msg) }
 func installAndLaunch(p Paths) error {

@@ -119,6 +119,7 @@ type setupWindow struct {
 
 	hwnd, status, edit, button uintptr
 	mutedSet                   map[uintptr]bool // statics drawn in grey
+	dashboard                  bool             // the button opens the dashboard
 
 	mu     sync.Mutex
 	result Config
@@ -191,7 +192,32 @@ func pairInteractive(paths Paths, code string) (Config, error) {
 	} else {
 		w.askForCode("")
 	}
+	w.loop()
 
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if !w.done {
+		return cfg, errors.New("setup was closed before this PC was connected")
+	}
+	return w.result, nil
+}
+
+// showConnected is what opening MyPC again shows: it's running, and as what.
+func showConnected(cfg Config) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	w := &setupWindow{cfg: cfg, scale: 1, result: cfg, done: true, dashboard: true}
+	if r, _, _ := procGetDpiForSystem.Call(); r != 0 {
+		w.scale = float64(r) / 96
+	}
+	if w.create() != nil {
+		return
+	}
+	w.showDone(cfg.DeviceName)
+	w.loop()
+}
+
+func (w *setupWindow) loop() {
 	var m winMsg
 	for {
 		r, _, _ := procGetMessageW.Call(uintptr(unsafe.Pointer(&m)), 0, 0, 0)
@@ -204,13 +230,18 @@ func pairInteractive(paths Paths, code string) (Config, error) {
 		procTranslateMessage.Call(uintptr(unsafe.Pointer(&m)))
 		procDispatchMessageW.Call(uintptr(unsafe.Pointer(&m)))
 	}
+}
 
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if !w.done {
-		return cfg, errors.New("setup was closed before this PC was connected")
+func (w *setupWindow) showDone(name string) {
+	show(w.edit, false)
+	setText(w.status, fmt.Sprintf("\u2713  Connected as \u201c%s\u201d.\r\nMyPC runs quietly in the background and starts with Windows. You can close this window.", name))
+	if w.dashboard {
+		setText(w.button, "Open dashboard")
+	} else {
+		setText(w.button, "Done")
 	}
-	return w.result, nil
+	enable(w.button, true)
+	procSetFocus.Call(w.button)
 }
 
 func (w *setupWindow) create() error {
@@ -309,6 +340,9 @@ func (w *setupWindow) proc(hwnd, msg, wparam, lparam uintptr) uintptr {
 			done := w.done
 			w.mu.Unlock()
 			if done {
+				if w.dashboard {
+					openDashboard(w.cfg)
+				}
 				procDestroyWindow.Call(hwnd)
 				return 0
 			}
@@ -328,11 +362,7 @@ func (w *setupWindow) proc(hwnd, msg, wparam, lparam uintptr) uintptr {
 			w.askForCode(friendlyError(err))
 			return 0
 		}
-		show(w.edit, false)
-		setText(w.status, fmt.Sprintf("Connected as \u201c%s\u201d. MyPC now runs quietly in the background and starts with Windows. You can close this window.", res.DeviceName))
-		setText(w.button, "Done")
-		enable(w.button, true)
-		procSetFocus.Call(w.button)
+		w.showDone(res.DeviceName)
 		return 0
 	case wmCtlColorStatic:
 		// Statics default to a grey dialog background; match the window instead.

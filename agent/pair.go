@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"path/filepath"
-	"regexp"
 	"strings"
 )
 
@@ -31,16 +29,4 @@ func redeem(ctx context.Context, paths Paths, cfg Config, code string) (Config, 
 	}
 	cfg.DeviceID, cfg.DeviceName, cfg.Token, cfg.Topic = res.DeviceID, res.DeviceName, res.Token, res.Topic
 	return cfg, saveConfig(paths, cfg)
-}
-
-// The website names each download MyPC-Setup-<code>.exe so setup can pair
-// without typing. Browsers may add " (1)" and the like; that's fine.
-var setupName = regexp.MustCompile(`(?i)mypc[-_ ]?setup[-_ ]([a-z0-9]{4})-?([a-z0-9]{4})\b`)
-
-func codeFromFilename(path string) string {
-	m := setupName.FindStringSubmatch(filepath.Base(path))
-	if m == nil {
-		return ""
-	}
-	return strings.ToUpper(m[1] + m[2])
 }
