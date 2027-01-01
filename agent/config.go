@@ -23,20 +23,26 @@ type Config struct {
 }
 
 type Paths struct {
-	Dir    string // data folder
-	Config string
-	Log    string
-	Apps   string // optional user list of extra apps
-	Binary string // where the installed agent lives
+	Dir       string // data folder
+	Config    string
+	Log       string
+	Apps      string // optional user list of extra apps
+	Alive     string // touched by the worker's main loop; the supervisor watches it
+	Crash     string // the worker's crash output
+	LastCrash string // the last crash, reported with the next heartbeat
+	Binary    string // where the installed agent lives
 }
 
 func pathsIn(dir string) Paths {
 	return Paths{
-		Dir:    dir,
-		Config: filepath.Join(dir, "config.json"),
-		Log:    filepath.Join(dir, "agent.log"),
-		Apps:   filepath.Join(dir, "apps.json"),
-		Binary: filepath.Join(dir, binaryName),
+		Dir:       dir,
+		Config:    filepath.Join(dir, "config.json"),
+		Log:       filepath.Join(dir, "agent.log"),
+		Apps:      filepath.Join(dir, "apps.json"),
+		Alive:     filepath.Join(dir, "alive"),
+		Crash:     filepath.Join(dir, "crash.log"),
+		LastCrash: filepath.Join(dir, "last_crash.txt"),
+		Binary:    filepath.Join(dir, binaryName),
 	}
 }
 

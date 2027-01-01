@@ -71,6 +71,7 @@ func installAndLaunch(p Paths) error {
 }
 
 func uninstallAgent(p Paths, _ Config) error { return removeConfig(p) }
+func removeInstall(p Paths) error            { return removeConfig(p) }
 
 type console struct{ in *bufio.Reader }
 

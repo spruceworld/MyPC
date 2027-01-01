@@ -38,9 +38,11 @@ func main() {
 		quiet      = flag.Bool("quiet", false, "with --uninstall: show nothing (used by the uninstaller)")
 		foreground = flag.Bool("foreground", false, "run the agent in this terminal without installing (for development)")
 		code       = flag.String("code", "", "pairing code (skips the prompt)")
+		worker     = flag.Bool("worker", false, "internal: the supervised agent process")
+		parent     = flag.Int("parent", 0, "internal: the supervisor's process id")
 	)
 	flag.Parse()
-	interactive = !*background && !*wakePing && !*quiet
+	interactive = !*background && !*wakePing && !*quiet && !*worker
 
 	// Inside a Microsoft Store (MSIX) package, Windows owns installing,
 	// starting at sign-in and uninstalling; the agent just runs.
@@ -70,7 +72,7 @@ func main() {
 
 	cfg, err := loadConfig(paths)
 	if errors.Is(err, os.ErrNotExist) {
-		if *background {
+		if *background || *worker {
 			log.Print("not paired; exiting")
 			return
 		}
@@ -93,7 +95,7 @@ func main() {
 		_ = saveConfig(paths, cfg)
 	}
 
-	if !*background && !*foreground {
+	if !*background && !*foreground && !*worker {
 		// Opened again from the Start menu or a new download: make sure this
 		// copy is the one installed and running, then say so.
 		if store {
@@ -108,13 +110,24 @@ func main() {
 	}
 
 runAgent:
-	release, ok := singleInstance()
-	if !ok {
-		log.Print("another agent is already running")
-		return
+	if *worker {
+		watchParent(*parent)
+		if f, err := os.Create(paths.Crash); err == nil {
+			_ = debug.SetCrashOutput(f, debug.CrashOptions{}) // runtime crashes land here
+		}
+	} else {
+		release, ok := singleInstance()
+		if !ok {
+			log.Print("another agent is already running")
+			return
+		}
+		defer release()
+		registerRestart()
+		if !*foreground && supervised() {
+			superviseAgent(paths)
+			return
+		}
 	}
-	defer release()
-	registerRestart()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -129,7 +142,10 @@ runAgent:
 			return
 		case errors.Is(err, errRemoved):
 			log.Print("this device was removed from its account; uninstalling")
-			_ = uninstallAgent(paths, cfg)
+			_ = removeInstall(paths)
+			if *worker {
+				os.Exit(exitRemoved)
+			}
 			return
 		}
 		if time.Since(start) > 5*time.Minute {

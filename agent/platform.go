@@ -45,6 +45,8 @@ type DeviceInfo struct {
 	Apps       []AppInfo `json:"apps"`
 	WakeChecks bool      `json:"wake_checks"`
 	User       string    `json:"user,omitempty"`
+	// LastCrash is the end of the previous worker's crash output, if any.
+	LastCrash string `json:"last_crash,omitempty"`
 }
 
 // HostReport is what agent_pair / agent_heartbeat accept as p_info.

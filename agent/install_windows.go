@@ -285,6 +285,12 @@ func copyFile(src, dst string) error {
 // uninstaller calls it before deleting the program files.
 func uninstallAgent(p Paths, cfg Config) error {
 	stopOtherAgents("")
+	return removeInstall(p)
+}
+
+// removeInstall undoes autostart and forgets the pairing, leaving running
+// processes alone (the worker calls it about itself).
+func removeInstall(p Paths) error {
 	_ = runHidden("schtasks.exe", "/Delete", "/TN", wakeTaskName, "/F")
 	if isPackaged() {
 		return removeConfig(p) // the Store owns the app itself
@@ -298,7 +304,7 @@ func uninstallAgent(p Paths, cfg Config) error {
 	if err := removeConfig(p); err != nil {
 		return err
 	}
-	if self, _ := os.Executable(); !samePath(self, p.Binary) && !installedByInstaller(p.Binary) {
+	if self, _ := os.Executable(); !samePath(self, p.Binary) && !installedByInstaller(p.Binary) && !agentRunning() {
 		_ = os.Remove(p.Binary)
 	}
 	return nil
