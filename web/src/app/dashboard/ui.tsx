@@ -1,33 +1,44 @@
 "use client";
 
 import { createContext, use, useEffect, useRef, useState, type ReactNode } from "react";
-import { Check, Loader2, X } from "lucide-react";
+import { X } from "lucide-react";
 import type { Command, Presence } from "@/lib/types";
 import { presenceLabel } from "@/lib/presence";
-import { statusText } from "@/lib/commands";
+import { roundTripMs, statusText } from "@/lib/commands";
 
 /** Shared clock (ms), ticked by the dashboard so renders stay pure. */
 export const NowContext = createContext(0);
 
-export function PresenceDot({ presence }: { presence: Presence }) {
-  const color =
-    presence === "online"
-      ? "bg-accent dot-online"
-      : presence === "sleeping"
-        ? "bg-sky-400"
-        : presence === "offline"
-          ? "bg-muted/50"
-          : "bg-warn";
+/**
+ * Status marker: a solid lime triangle when the PC is online, an outline
+ * otherwise. Deliberately static.
+ */
+export function StatusMark({ presence, className = "" }: { presence: Presence; className?: string }) {
+  const online = presence === "online";
+  const stroke = presence === "shutting_down" || presence === "restarting" ? "var(--warn)" : "var(--muted)";
   return (
-    <span className={`inline-block size-2.5 shrink-0 rounded-full ${color}`} aria-label={presenceLabel[presence]} />
+    <svg
+      viewBox="0 0 10 10"
+      className={`size-2.5 shrink-0 ${className}`}
+      role="img"
+      aria-label={presenceLabel[presence]}
+    >
+      <path
+        d="M5 1 9.33 9H.67z"
+        fill={online ? "var(--lime)" : "none"}
+        stroke={online ? "var(--lime)" : stroke}
+        strokeWidth={online ? 0 : 1.2}
+        strokeLinejoin="round"
+      />
+    </svg>
   );
 }
 
 export function Section({ title, children, right }: { title: string; children: ReactNode; right?: ReactNode }) {
   return (
-    <section className="rounded-2xl border border-line bg-panel p-4">
+    <section className="border-t border-line pt-5">
       <div className="mb-3 flex items-center justify-between">
-        <h3 className="text-xs font-medium uppercase tracking-wider text-muted">{title}</h3>
+        <h3 className="text-sm font-medium text-muted">{title}</h3>
         {right}
       </div>
       {children}
@@ -43,13 +54,15 @@ type ActionProps = {
   confirm?: string;
   tone?: "default" | "danger";
   disabled?: boolean;
+  size?: "md" | "lg";
 };
 
 /**
- * A control tile. Shows the live status of the last command it sent.
- * With `confirm`, the first tap arms it and a second tap within 3 s fires.
+ * A control tile. Shows the live status of the last command it sent and how
+ * long the round trip took. With `confirm`, the first tap arms it and a
+ * second tap within 3 s fires.
  */
-export function Action({ icon, label, onRun, command, confirm, tone = "default", disabled }: ActionProps) {
+export function Action({ icon, label, onRun, command, confirm, tone = "default", disabled, size = "md" }: ActionProps) {
   const [armed, setArmed] = useState(false);
   const [sending, setSending] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -65,6 +78,7 @@ export function Action({ icon, label, onRun, command, confirm, tone = "default",
 
   async function click() {
     setErr(null);
+    navigator.vibrate?.(8);
     if (confirm && !armed) {
       setArmed(true);
       timer.current = setTimeout(() => setArmed(false), 3000);
@@ -86,6 +100,12 @@ export function Action({ icon, label, onRun, command, confirm, tone = "default",
   const recent = command?.completed_at && now - new Date(command.completed_at).getTime() < 8000;
   const ok = recent && command?.status === "succeeded";
   const bad = err || (recent && (command?.status === "failed" || command?.status === "expired"));
+  const ms = ok && command ? roundTripMs(command) : null;
+
+  let note: ReactNode = null;
+  if (busy) note = <span className="text-muted">sending</span>;
+  else if (ok) note = <span className="text-accent">{ms != null ? `${ms} ms` : "done"}</span>;
+  else if (bad) note = <span className="text-danger">failed</span>;
 
   return (
     <button
@@ -93,19 +113,18 @@ export function Action({ icon, label, onRun, command, confirm, tone = "default",
       disabled={disabled || sending}
       title={bad ? (err ?? command?.error ?? statusText[command!.status]) : undefined}
       className={[
-        "group relative flex min-h-[84px] flex-col items-start justify-between gap-2 rounded-xl border p-3 text-left transition active:scale-[0.98] disabled:opacity-40",
+        "flex flex-col items-start justify-between gap-3 rounded-lg border p-3 text-left transition-colors active:bg-panel-2 disabled:opacity-40",
+        size === "lg" ? "min-h-[104px]" : "min-h-[80px]",
         armed
-          ? "border-danger bg-danger/15 text-danger"
+          ? "border-danger bg-danger/10 text-danger"
           : tone === "danger"
-            ? "border-line bg-panel-2 hover:border-danger/60"
-            : "border-line bg-panel-2 hover:border-muted/60",
+            ? "border-line bg-panel hover:border-danger/50"
+            : "border-line bg-panel hover:border-muted/50",
       ].join(" ")}
     >
-      <span className="flex w-full items-center justify-between">
-        <span className={armed ? "text-danger" : "text-text/90"}>{icon}</span>
-        {busy && <Loader2 className="size-4 animate-spin text-muted" />}
-        {!busy && ok && <Check className="size-4 text-accent" />}
-        {!busy && bad && <X className="size-4 text-danger" />}
+      <span className="flex w-full items-center justify-between font-mono text-[11px]">
+        <span className={armed ? "text-danger" : "text-text"}>{icon}</span>
+        {note}
       </span>
       <span className="text-sm font-medium leading-tight">{armed ? (confirm ?? label) : label}</span>
     </button>
@@ -132,24 +151,17 @@ export function Sheet({
 
   if (!open) return null;
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 backdrop-blur-sm sm:items-center"
-      onClick={onClose}
-    >
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/80 sm:items-center" onClick={onClose}>
       <div
         role="dialog"
         aria-modal
         aria-label={title}
-        className="w-full max-w-md rounded-t-3xl border border-line bg-panel p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:rounded-3xl"
+        className="w-full max-w-md rounded-t-xl border border-line bg-bg p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:rounded-xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="mb-4 flex items-center justify-between">
+        <div className="mb-5 flex items-center justify-between">
           <h2 className="text-lg font-semibold">{title}</h2>
-          <button
-            onClick={onClose}
-            className="rounded-full p-1 text-muted hover:bg-panel-2 hover:text-text"
-            aria-label="Close"
-          >
+          <button onClick={onClose} className="p-1 text-muted hover:text-text" aria-label="Close">
             <X className="size-5" />
           </button>
         </div>
@@ -160,10 +172,10 @@ export function Sheet({
 }
 
 export const inputClass =
-  "h-11 w-full rounded-xl border border-line bg-panel-2 px-3 text-[15px] outline-none placeholder:text-muted/70 focus:border-muted";
+  "h-11 w-full rounded-lg border border-line bg-panel px-3 text-[15px] outline-none placeholder:text-muted/70 focus:border-muted";
 
 export const primaryButton =
-  "inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-text px-4 text-[15px] font-medium text-bg transition hover:bg-white disabled:opacity-50";
+  "inline-flex h-11 items-center justify-center gap-2 rounded-lg bg-text px-4 text-[15px] font-medium text-bg transition-colors hover:bg-white disabled:opacity-50";
 
 export const ghostButton =
-  "inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-line px-4 text-[15px] font-medium transition hover:bg-panel-2 disabled:opacity-50";
+  "inline-flex h-11 items-center justify-center gap-2 rounded-lg border border-line px-4 text-[15px] font-medium transition-colors hover:bg-panel disabled:opacity-50";

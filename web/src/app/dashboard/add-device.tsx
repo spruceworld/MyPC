@@ -136,7 +136,7 @@ export function AddDevice({
                     setCopied(true);
                     setTimeout(() => setCopied(false), 1500);
                   }}
-                  className="flex w-full items-center justify-between rounded-xl border border-line bg-panel-2 px-4 py-3 font-mono text-2xl tracking-[0.2em]"
+                  className="flex w-full items-center justify-between rounded-lg border border-line bg-panel px-4 py-3 font-mono text-2xl tracking-[0.2em]"
                 >
                   {pretty}
                   <Copy className={`size-4 ${copied ? "text-accent" : "text-muted"}`} />
@@ -149,9 +149,7 @@ export function AddDevice({
               </div>
             </li>
           </ol>
-          <p className="flex items-center gap-2 text-sm text-muted">
-            <span className="size-2 animate-pulse rounded-full bg-accent" /> Waiting for the PC…
-          </p>
+          <p className="flex items-center gap-2 text-sm text-muted">Waiting for the PC to connect…</p>
         </div>
       )}
     </Sheet>
@@ -160,7 +158,7 @@ export function AddDevice({
 
 function Step({ n }: { n: number }) {
   return (
-    <span className="grid size-6 shrink-0 place-items-center rounded-full bg-panel-2 text-xs font-medium text-muted">
+    <span className="grid size-6 shrink-0 place-items-center rounded-md border border-line text-xs font-medium text-muted">
       {n}
     </span>
   );

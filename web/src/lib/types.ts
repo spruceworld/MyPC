@@ -38,7 +38,9 @@ export type CommandType =
   | "open_url"
   | "screenshot"
   | "message"
-  | "wake_checks";
+  | "wake_checks"
+  | "keys"
+  | "clipboard";
 
 export type CommandStatus = "pending" | "delivered" | "succeeded" | "failed" | "expired";
 

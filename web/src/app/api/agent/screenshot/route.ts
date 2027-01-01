@@ -33,7 +33,7 @@ export async function POST(request: NextRequest) {
     .eq("id", commandId)
     .eq("device_id", tok.device_id)
     .maybeSingle();
-  if (!cmd || cmd.type !== "screenshot" || cmd.status !== "delivered") {
+  if (!cmd || cmd.type !== "screenshot" || !["pending", "delivered"].includes(cmd.status)) {
     return NextResponse.json({ error: "no such screenshot request" }, { status: 404 });
   }
 

@@ -23,12 +23,19 @@ import {
   Volume1,
   Volume2,
   VolumeX,
+  ChevronLeft,
+  ChevronRight,
+  Clipboard,
+  Presentation,
+  Square,
+  Monitor,
+  Layers,
 } from "lucide-react";
 import { getSupabase } from "@/lib/supabase/client";
 import { ago, presenceLabel, presenceOf, uptime } from "@/lib/presence";
-import { describeCommand, statusText } from "@/lib/commands";
+import { describeCommand, roundTripMs, statusText } from "@/lib/commands";
 import type { Command, CommandType, Device } from "@/lib/types";
-import { Action, PresenceDot, Section, ghostButton, inputClass } from "./ui";
+import { Action, Section, StatusMark, ghostButton, inputClass } from "./ui";
 
 type Props = {
   device: Device;
@@ -59,17 +66,13 @@ export function DeviceDetail({ device, commands, now, onBack, send, rename, remo
   return (
     <div className="space-y-4">
       <div className="flex items-start gap-3">
-        <button
-          onClick={onBack}
-          className="mt-1 rounded-full p-1.5 text-muted hover:bg-panel-2 hover:text-text md:hidden"
-          aria-label="Back"
-        >
+        <button onClick={onBack} className="mt-1 p-1.5 text-muted hover:text-text md:hidden" aria-label="Back">
           <ArrowLeft className="size-5" />
         </button>
         <div className="min-w-0 flex-1">
           <h2 className="truncate text-2xl font-semibold tracking-tight">{device.name}</h2>
           <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted">
-            <PresenceDot presence={presence} />
+            <StatusMark presence={presence} />
             <span className="text-text/90">{presenceLabel[presence]}</span>
             {presence === "offline" && <span>· seen {ago(device.last_seen_at, now)}</span>}
             {stats.map((s) => (
@@ -85,7 +88,7 @@ export function DeviceDetail({ device, commands, now, onBack, send, rename, remo
       </div>
 
       {!reachable && (
-        <p className="rounded-xl border border-line bg-panel-2 px-4 py-3 text-sm text-muted">
+        <p className="rounded-lg border border-line px-4 py-3 text-sm text-muted">
           The PC isn&apos;t connected. Commands wait up to 15 minutes, so a PC that wakes up (or has wake checks on)
           will still run them.
         </p>
@@ -197,6 +200,51 @@ export function DeviceDetail({ device, commands, now, onBack, send, rename, remo
         <VolumeSlider onSet={(level) => send(device.id, "volume", { action: "set", level })} />
       </Section>
 
+      <Section title="Presentation">
+        <div className="grid grid-cols-2 gap-2">
+          <Action
+            size="lg"
+            icon={<ChevronLeft className="size-6" />}
+            label="Previous"
+            onRun={run("keys", { key: "left" })}
+            command={last("keys", (p) => p.key === "left")}
+          />
+          <Action
+            size="lg"
+            icon={<ChevronRight className="size-6" />}
+            label="Next"
+            onRun={run("keys", { key: "right" })}
+            command={last("keys", (p) => p.key === "right")}
+          />
+        </div>
+        <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <Action
+            icon={<Presentation className="size-5" />}
+            label="Start (F5)"
+            onRun={run("keys", { key: "f5" })}
+            command={last("keys", (p) => p.key === "f5")}
+          />
+          <Action
+            icon={<Square className="size-5" />}
+            label="Esc"
+            onRun={run("keys", { key: "escape" })}
+            command={last("keys", (p) => p.key === "escape")}
+          />
+          <Action
+            icon={<Monitor className="size-5" />}
+            label="Show desktop"
+            onRun={run("keys", { key: "show_desktop" })}
+            command={last("keys", (p) => p.key === "show_desktop")}
+          />
+          <Action
+            icon={<Layers className="size-5" />}
+            label="Switch window"
+            onRun={run("keys", { key: "alt_tab" })}
+            command={last("keys", (p) => p.key === "alt_tab")}
+          />
+        </div>
+      </Section>
+
       <Section title="Apps & links">
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
           {(info.apps ?? []).map((a) => (
@@ -219,7 +267,7 @@ export function DeviceDetail({ device, commands, now, onBack, send, rename, remo
         />
       </Section>
 
-      <Section title="Screen">
+      <Section title="Screen & text">
         <Screenshot last={last("screenshot")} onTake={run("screenshot")} />
         <InlineSend
           icon={<MessageSquare className="size-4" />}
@@ -227,6 +275,13 @@ export function DeviceDetail({ device, commands, now, onBack, send, rename, remo
           button="Send"
           validate={(v) => (v.length <= 300 ? null : "Keep it under 300 characters")}
           onSend={(text) => send(device.id, "message", { text })}
+        />
+        <InlineSend
+          icon={<Clipboard className="size-4" />}
+          placeholder="Copy text to the PC's clipboard"
+          button="Copy"
+          validate={(v) => (v.length <= 5000 ? null : "Keep it under 5000 characters")}
+          onSend={(text) => send(device.id, "clipboard", { text })}
         />
       </Section>
 
@@ -259,7 +314,7 @@ export function DeviceDetail({ device, commands, now, onBack, send, rename, remo
                 }`}
                 title={c.error ?? undefined}
               >
-                {statusText[c.status]} · {ago(c.created_at, now)}
+                {roundTripMs(c) != null ? `${roundTripMs(c)} ms` : statusText[c.status]} · {ago(c.created_at, now)}
               </span>
             </li>
           ))}
@@ -370,7 +425,7 @@ function Screenshot({ last, onTake }: { last?: Command; onTake: () => Promise<un
   return (
     <div className="space-y-3">
       {path && url && (
-        <a href={url} target="_blank" rel="noreferrer" className="block overflow-hidden rounded-xl border border-line">
+        <a href={url} target="_blank" rel="noreferrer" className="block overflow-hidden rounded-lg border border-line">
           {/* eslint-disable-next-line @next/next/no-img-element -- short-lived signed URL */}
           <img src={url} alt="Latest screenshot of the PC" className="w-full" />
         </a>

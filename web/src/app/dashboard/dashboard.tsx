@@ -1,12 +1,14 @@
 "use client";
 
 import { useState } from "react";
-import { ChevronRight, Laptop, Plus } from "lucide-react";
+import { ChevronRight, Plus } from "lucide-react";
+import { Computer } from "@/components/computer";
+import { InstallApp } from "@/components/install-app";
 import { Logo } from "@/components/logo";
 import { ago, presenceLabel, presenceOf } from "@/lib/presence";
 import { AddDevice } from "./add-device";
 import { DeviceDetail } from "./device-detail";
-import { NowContext, PresenceDot, primaryButton } from "./ui";
+import { NowContext, StatusMark, primaryButton } from "./ui";
 import { useLiveData, useNow } from "./use-live-data";
 
 export function Dashboard() {
@@ -29,6 +31,7 @@ export function Dashboard() {
         <header className="flex items-center justify-between py-2">
           <Logo />
           <form action="/auth/signout" method="post" className="flex items-center gap-3">
+            <InstallApp />
             {avatar && (
               // eslint-disable-next-line @next/next/no-img-element -- Google avatar
               <img
@@ -43,15 +46,11 @@ export function Dashboard() {
         </header>
 
         {error && (
-          <p className="mt-4 rounded-xl border border-danger/40 bg-danger/10 px-4 py-3 text-sm text-danger">{error}</p>
+          <p className="mt-4 rounded-lg border border-danger/40 bg-danger/10 px-4 py-3 text-sm text-danger">{error}</p>
         )}
 
         {devices === null ? (
-          <div className="mt-10 space-y-3">
-            {[0, 1].map((i) => (
-              <div key={i} className="h-20 animate-pulse rounded-2xl bg-panel" />
-            ))}
-          </div>
+          <p className="mt-10 text-sm text-muted">Loading your devices…</p>
         ) : list.length === 0 ? (
           <Empty name={firstName} onAdd={() => setAdding(true)} />
         ) : (
@@ -73,17 +72,15 @@ export function Dashboard() {
                   <button
                     key={d.id}
                     onClick={() => setSelected(d.id)}
-                    className={`flex w-full items-center gap-3 rounded-2xl border p-4 text-left transition ${
-                      active ? "md:border-muted/50 md:bg-panel-2" : ""
-                    } border-line bg-panel hover:bg-panel-2`}
+                    className={`flex w-full items-center gap-3 rounded-lg border p-4 text-left transition-colors ${
+                      active ? "md:border-muted/50 md:bg-panel" : ""
+                    } border-line hover:bg-panel`}
                   >
-                    <span className="grid size-10 place-items-center rounded-xl bg-panel-2">
-                      <Laptop className="size-5 text-text/80" />
-                    </span>
+                    <Computer className="h-6 w-auto shrink-0 text-white" />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate font-medium">{d.name}</span>
                       <span className="flex items-center gap-2 text-sm text-muted">
-                        <PresenceDot presence={p} />
+                        <StatusMark presence={p} />
                         {p === "offline" ? `Seen ${ago(d.last_seen_at, now)}` : presenceLabel[p]}
                       </span>
                     </span>
@@ -119,9 +116,7 @@ export function Dashboard() {
 function Empty({ name, onAdd }: { name: string; onAdd: () => void }) {
   return (
     <div className="flex flex-1 flex-col items-center justify-center gap-6 py-20 text-center">
-      <div className="grid size-16 place-items-center rounded-2xl border border-line bg-panel">
-        <Laptop className="size-7 text-muted" />
-      </div>
+      <Computer className="h-16 w-auto text-white" />
       <div className="space-y-2">
         <h1 className="text-2xl font-semibold tracking-tight">
           {name ? `Welcome, ${name}.` : "Welcome."} Add your first PC.
