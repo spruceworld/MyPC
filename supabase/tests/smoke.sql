@@ -84,6 +84,16 @@ do $$ begin
 exception when sqlstate '28P01' then null; end $$;
 
 reset role;
+-- The nudge carries the command, signed with the device's token hash.
+select bool_and(
+         payload->>'sig' = encode(extensions.hmac(
+           (payload->>'id') || '|' || (payload->>'type') || '|' || (payload->>'params') || '|' || (payload->>'ts'),
+           encode(extensions.digest(:'token', 'sha256'), 'hex'), 'sha256'), 'hex')
+         and payload->>'type' = 'volume'
+         and (payload->>'params')::jsonb->>'level' = '40') as sig_ok
+  from realtime.sent where event = 'nudge' \gset
+\if :sig_ok \else \echo 'FAIL nudge signature' \quit \endif
+
 select case when (select status from public.commands limit 1) = 'succeeded'
              and (select name from public.devices) = 'Desk PC'
              and (select (info->>'battery')::int from public.devices) = 88
