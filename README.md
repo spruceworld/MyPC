@@ -1,13 +1,13 @@
 # MyPC
 
-Control your Windows PC from your phone, from anywhere. Sign in with Google, pair a PC with an 8‑character code, then shut it down, restart, sleep, lock, change the volume, skip tracks, open apps and links, send a message to the screen or take a screenshot, all over mobile data. You don't need port forwarding or a VPN.
+Control your Windows PC from your phone, from anywhere. Sign in with Google, pair a PC with an 8‑character code, then shut it down, restart, sleep, lock, change the volume, skip tracks, run a slideshow, open apps and links, copy text to the PC's clipboard, send a message to the screen or take a screenshot, all over mobile data. You don't need port forwarding or a VPN. Install it on your phone's home screen with one tap (**Install app**).
 
 ```
  Phone (any browser / PWA)             Supabase                          Windows PC
 ┌────────────────────────┐   insert   ┌──────────────────────────┐  nudge ┌───────────────────────┐
 │ Next.js on Vercel      │──────────▶ │ commands (RLS)           │──────▶ │ MyPC.exe (Go, 8 MB)   │
-│ Google sign-in         │            │ trigger → realtime.send  │  (ws)  │ outbound only         │
-│ live dashboard         │◀────────── │ devices / commands       │◀────── │ agent_pending() RPC   │
+│ Google sign-in         │            │ trigger → signed nudge   │  (ws)  │ outbound only         │
+│ live dashboard         │◀────────── │ devices / commands       │◀────── │ runs it at once       │
 └────────────────────────┘  realtime  └──────────────────────────┘  RPC   │ agent_complete() RPC  │
                                                                            └───────────────────────┘
 ```
@@ -15,15 +15,15 @@ Control your Windows PC from your phone, from anywhere. Sign in with Google, pai
 ## How it works
 
 - **Web** (`web/`): Next.js 16 on Vercel. Google OAuth through Supabase Auth. The dashboard is a client view that listens to Supabase Realtime `postgres_changes`, so device status and command results update live. It installs as a PWA on Android.
-- **Database** (`supabase/migrations/`): four tables (`devices`, `device_tokens`, `pairing_codes`, `commands`), row level security, and `SECURITY DEFINER` RPCs for the agent. Inserting a command fires `realtime.send()` to the device's topic.
-- **Agent** (`agent/`): one Go binary built as a Windows GUI app (no console window). It installs per user, so it needs no admin rights, and starts at sign‑in. It keeps one outbound WebSocket to Supabase Realtime. On a nudge it fetches its commands over authenticated RPC, runs them and reports back.
+- **Database** (`supabase/migrations/`): four tables (`devices`, `device_tokens`, `pairing_codes`, `commands`), row level security, and `SECURITY DEFINER` RPCs for the agent. Inserting a command fires `realtime.send()` to the device's topic with the command itself, HMAC-signed.
+- **Agent** (`agent/`): one Go binary built as a Windows GUI app (no console window) with an embedded icon, version info and an as-invoker manifest. It installs per user, so it needs no admin rights, and starts at sign‑in. It keeps one outbound WebSocket to Supabase Realtime, verifies each signed command and runs it immediately. The result is reported in the background, and the dashboard shows the round trip in milliseconds.
 
 ### Security model
 
 - People only ever read or write their own rows (RLS). The browser can insert only `device_id`, `type` and `params` into `commands`, and can't set a status or a result.
 - The agent isn't a Supabase user. It holds a 256‑bit device token, which the database stores only as a SHA‑256 hash. The hashes sit in a table that no client policy can read.
-- **Realtime nudges carry no data.** The broadcast is only "you have mail". The agent then fetches commands over HTTPS with its token. A forged nudge can cause a harmless fetch and nothing else.
-- The agent re-validates every command: a fixed list of types, bounded parameters, apps by **id from an allowlist** (never a path), and http/https links only. Someone who takes over an account still can't run arbitrary programs.
+- **Nudges are signed.** Each command in a nudge carries an HMAC-SHA256 over `id|type|params|timestamp`, keyed with the device's token hash. Only the agent, which hashes its own token, and the database know that key. The agent ignores nudges that fail verification or are more than 90 seconds old, and fetches over authenticated RPC instead. It remembers command ids, so nothing runs twice. Someone who learns a device's random topic name can read command contents, but can't forge or replay them.
+- The agent re-validates every command: a fixed list of types, bounded parameters, apps by **id from an allowlist** (never a path), keystrokes from a fixed list (no free typing), and http/https links only. Someone who takes over an account still can't run arbitrary programs.
 - Queued commands expire after 15 minutes. A "shut down" sent while the PC slept won't fire hours later.
 - Pairing codes are single use, expire in 15 minutes and carry about 40 bits of randomness.
 - Removing a device in the dashboard revokes its token. The agent notices within 30 seconds and uninstalls itself.
@@ -64,7 +64,19 @@ In **Settings → Secrets and variables → Actions**, add the variables `SUPABA
 
 ### 4. Use it
 
-Sign in, tap **Add a PC**, run `mypc-agent.exe` on the PC and type the code. Windows SmartScreen warns about unsigned apps. Choose *More info → Run anyway*, or sign the binary with a code-signing certificate before a public launch.
+Sign in, tap **Add a PC**, run `mypc-agent.exe` on the PC and type the code.
+
+### Windows SmartScreen
+
+Windows warns about any downloaded program that isn't code-signed and hasn't built up reputation. The embedded publisher name, icon and version info make the exe look like a normal product, but only a signature removes the warning:
+
+| Option | Cost | Effect |
+|---|---|---|
+| [Azure Trusted Signing](https://learn.microsoft.com/azure/trusted-signing/) | about $10/month | Signed by your verified identity. The cheapest route, and reputation builds quickly. |
+| OV code-signing certificate | about $100–400/year | Signed. The warning fades as downloads build reputation. |
+| [Submit the file to Microsoft](https://www.microsoft.com/wdsi/filesubmission) | free | Clears false positives in Defender. Doesn't sign anything. |
+
+Until it's signed, choose *More info → Run anyway* once. After that the agent starts on its own at sign-in.
 
 **Extra apps**: create `%LOCALAPPDATA%\MyPC\apps.json`:
 
