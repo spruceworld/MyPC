@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { CheckCircle2, Copy, Download } from "lucide-react";
 import { getSupabase } from "@/lib/supabase/client";
-import { AGENT_DOWNLOAD_URL } from "@/lib/env";
+import { setupDownloadUrl } from "@/lib/download";
 import type { Device } from "@/lib/types";
 import { Sheet, ghostButton, inputClass, primaryButton } from "./ui";
 
@@ -63,6 +63,8 @@ export function AddDevice({
   }
 
   const pretty = pairing ? `${pairing.code.slice(0, 4)}-${pairing.code.slice(4)}` : "";
+  const shortLink = pairing && typeof window !== "undefined" ? `${window.location.origin}/get/${pretty}` : "";
+  const downloadUrl = pairing ? setupDownloadUrl(pairing.code) : "";
   const left = pairing ? Math.max(0, Math.round((pairing.expiresAt - now) / 1000)) : 0;
 
   return (
@@ -109,42 +111,42 @@ export function AddDevice({
         </form>
       ) : (
         <div className="space-y-5">
-          <ol className="space-y-4 text-[15px]">
+          <ol className="space-y-5 text-[15px]">
             <li className="flex gap-3">
               <Step n={1} />
               <div className="flex-1 space-y-2">
-                <p>On the PC, download and run the MyPC agent.</p>
-                {AGENT_DOWNLOAD_URL ? (
-                  <a href={AGENT_DOWNLOAD_URL} className={`${ghostButton} h-9 text-sm`}>
-                    <Download className="size-4" /> mypc-agent.exe
+                <p>On the PC, open this link in any browser:</p>
+                <button
+                  onClick={() => {
+                    navigator.clipboard?.writeText(shortLink);
+                    setCopied(true);
+                    setTimeout(() => setCopied(false), 1500);
+                  }}
+                  className="flex w-full items-center justify-between gap-3 rounded-lg border border-line bg-panel px-4 py-3 text-left font-mono text-[15px]"
+                >
+                  <span className="break-all">{shortLink.replace(/^https?:\/\//, "")}</span>
+                  <Copy className={`size-4 shrink-0 ${copied ? "text-accent" : "text-muted"}`} />
+                </button>
+                {downloadUrl && (
+                  <a href={downloadUrl} className={`${ghostButton} h-9 text-sm`}>
+                    <Download className="size-4" /> Already on the PC? Download MyPC Setup
                   </a>
-                ) : (
-                  <p className="text-sm text-warn">No download URL configured.</p>
                 )}
-                <p className="text-xs text-muted">
-                  Windows may warn about an unknown publisher: choose More info → Run anyway.
-                </p>
               </div>
             </li>
             <li className="flex gap-3">
               <Step n={2} />
               <div className="flex-1 space-y-2">
-                <p>Enter this code when it asks:</p>
-                <button
-                  onClick={() => {
-                    navigator.clipboard?.writeText(pairing.code);
-                    setCopied(true);
-                    setTimeout(() => setCopied(false), 1500);
-                  }}
-                  className="flex w-full items-center justify-between rounded-lg border border-line bg-panel px-4 py-3 font-mono text-2xl tracking-[0.2em]"
-                >
-                  {pretty}
-                  <Copy className={`size-4 ${copied ? "text-accent" : "text-muted"}`} />
-                </button>
-                <p className="text-xs text-muted">
+                <p>Run MyPC Setup. It connects by itself.</p>
+                <p className="text-sm text-muted">
+                  If it asks for a code, enter <span className="font-mono text-text">{pretty}</span>.{" "}
                   {left > 0
-                    ? `Expires in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`
-                    : "Expired. Close and try again."}
+                    ? `Valid for ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}.`
+                    : "Expired: close and try again."}
+                </p>
+                <p className="text-xs text-muted">
+                  Until MyPC is code-signed, Windows may say “Windows protected your PC”: choose More info → Run anyway.
+                  You only do this once.
                 </p>
               </div>
             </li>
