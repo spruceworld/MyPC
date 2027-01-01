@@ -73,6 +73,11 @@ func main() {
 	} else if err != nil {
 		fatal(err)
 	}
+	if cfg.SiteURL == "" && siteURL != "" {
+		// Paired with a build that had no site URL; a newer build fills it in.
+		cfg.SiteURL = strings.TrimRight(siteURL, "/")
+		_ = saveConfig(paths, cfg)
+	}
 
 	if !*background && !*foreground {
 		// Opened again after setup (or a newer download): install this copy if
