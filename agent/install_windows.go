@@ -3,6 +3,8 @@
 package main
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -14,6 +16,7 @@ import (
 	"syscall"
 	"time"
 	"unicode/utf16"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
@@ -28,13 +31,20 @@ const (
 	createNewProcessGroup = 0x00000200
 )
 
+// Data (config, log) lives in %LOCALAPPDATA%\MyPC; the program itself in
+// %LOCALAPPDATA%\Programs\MyPC, the standard per-user install folder.
 func defaultPaths() (Paths, error) {
 	dir := os.Getenv("LOCALAPPDATA")
 	if dir == "" {
 		return Paths{}, errors.New("LOCALAPPDATA is not set")
 	}
-	return pathsIn(filepath.Join(dir, "MyPC")), nil
+	p := pathsIn(filepath.Join(dir, "MyPC"))
+	p.Binary = filepath.Join(dir, "Programs", "MyPC", binaryName)
+	return p, nil
 }
+
+// legacyBinary is where agents before 2.0 installed themselves.
+func legacyBinary(p Paths) string { return filepath.Join(p.Dir, binaryName) }
 
 // singleInstance holds a named mutex for the lifetime of the background agent.
 func singleInstance() (func(), bool) {
@@ -69,71 +79,176 @@ func samePath(a, b string) bool {
 	return strings.EqualFold(filepath.Clean(ea), filepath.Clean(eb))
 }
 
-// installAndLaunch copies this executable to %LOCALAPPDATA%\MyPC\MyPC.exe,
-// starts it at sign-in (per user, no admin rights needed) and launches it now.
-// Running a newer download replaces the installed copy.
+// isAgentImage matches every name an agent has ever run under: the installed
+// MyPC.exe, the old mypc-agent.exe download and the old per-code downloads
+// (MyPC-Setup-ABCD2345.exe). It never matches the installer, MyPC-Setup.exe.
+func isAgentImage(name string) bool {
+	n := strings.ToLower(name)
+	return n == "mypc.exe" || strings.HasPrefix(n, "mypc-agent") || strings.HasPrefix(n, "mypc-setup-")
+}
+
+// stopOtherAgents ends every other running agent of this user, whatever its
+// version or location, so exactly one is ever connected. Processes running
+// the program at keep (if not empty) are left alone.
+func stopOtherAgents(keep string) {
+	self := uint32(os.Getpid())
+	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
+	if err != nil {
+		return
+	}
+	defer windows.CloseHandle(snap)
+	var e windows.ProcessEntry32
+	e.Size = uint32(unsafe.Sizeof(e))
+	var stopped []windows.Handle
+	for err = windows.Process32First(snap, &e); err == nil; err = windows.Process32Next(snap, &e) {
+		if e.ProcessID == self || !isAgentImage(windows.UTF16ToString(e.ExeFile[:])) {
+			continue
+		}
+		h, err := windows.OpenProcess(windows.PROCESS_TERMINATE|windows.SYNCHRONIZE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, e.ProcessID)
+		if err != nil {
+			continue // another user's process, or already gone
+		}
+		if keep != "" && samePath(processPath(h), keep) {
+			windows.CloseHandle(h)
+			continue
+		}
+		if windows.TerminateProcess(h, 0) == nil {
+			log.Printf("stopped old agent (pid %d)", e.ProcessID)
+			stopped = append(stopped, h)
+		} else {
+			windows.CloseHandle(h)
+		}
+	}
+	for _, h := range stopped {
+		windows.WaitForSingleObject(h, 5000)
+		windows.CloseHandle(h)
+	}
+	for i := 0; keep == "" && i < 50 && agentRunning(); i++ {
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+func processPath(h windows.Handle) string {
+	buf := make([]uint16, windows.MAX_LONG_PATH)
+	n := uint32(len(buf))
+	if windows.QueryFullProcessImageName(h, 0, &buf[0], &n) != nil {
+		return ""
+	}
+	return windows.UTF16ToString(buf[:n])
+}
+
+// installedByInstaller is true when MyPC-Setup.exe (Inno Setup) put this
+// program here. The installer then owns autostart, the Start menu entry and
+// the Installed apps entry.
+func installedByInstaller(binary string) bool {
+	_, err := os.Stat(filepath.Join(filepath.Dir(binary), "unins000.exe"))
+	return err == nil
+}
+
+func sameFile(a, b string) bool {
+	ha, ea := fileHash(a)
+	hb, eb := fileHash(b)
+	return ea == nil && eb == nil && bytes.Equal(ha, hb)
+}
+
+func fileHash(path string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return nil, err
+	}
+	return h.Sum(nil), nil
+}
+
+// installAndLaunch makes sure this exact program is the one installed and
+// running in the background: it stops any other agent, installs this copy if
+// it differs, starts at sign-in and launches now. Safe to call repeatedly.
 func installAndLaunch(p Paths) error {
 	self, err := os.Executable()
 	if err != nil {
 		return err
 	}
-	if !samePath(self, p.Binary) {
+	fresh := samePath(self, p.Binary) || sameFile(self, p.Binary)
+	if fresh {
+		stopOtherAgents(p.Binary) // old versions elsewhere
+		cleanupLegacy(p)
 		if agentRunning() {
-			_ = runHidden("taskkill.exe", "/F", "/IM", binaryName)
-			time.Sleep(time.Second)
+			return nil
 		}
-		if err := copyFile(self, p.Binary); err != nil {
-			return fmt.Errorf("install to %s: %w", p.Binary, err)
+	} else {
+		stopOtherAgents("")
+	}
+
+	if !samePath(self, p.Binary) && !fresh {
+		var cerr error
+		for i := 0; i < 10; i++ {
+			if cerr = copyFile(self, p.Binary); cerr == nil {
+				break
+			}
+			time.Sleep(300 * time.Millisecond)
+		}
+		if cerr != nil {
+			return fmt.Errorf("install to %s: %w", p.Binary, cerr)
 		}
 	}
+	cleanupLegacy(p)
 
-	k, _, err := registry.CreateKey(registry.CURRENT_USER, runKeyPath, registry.SET_VALUE)
-	if err != nil {
-		return fmt.Errorf("autostart: %w", err)
+	if !installedByInstaller(p.Binary) {
+		k, _, err := registry.CreateKey(registry.CURRENT_USER, runKeyPath, registry.SET_VALUE)
+		if err != nil {
+			return fmt.Errorf("autostart: %w", err)
+		}
+		err = k.SetStringValue(runValueName, fmt.Sprintf(`"%s" --background`, p.Binary))
+		k.Close()
+		if err != nil {
+			return fmt.Errorf("autostart: %w", err)
+		}
+		registerInstalledApp(p)
 	}
-	defer k.Close()
-	if err := k.SetStringValue(runValueName, fmt.Sprintf(`"%s" --background`, p.Binary)); err != nil {
-		return fmt.Errorf("autostart: %w", err)
-	}
-
-	registerInstalledApp(p)
-
-	if agentRunning() {
-		return nil
+	if (&winPlatform{paths: p}).WakeChecksEnabled() {
+		_ = (&winPlatform{paths: p}).SetWakeChecks(true) // point the task at the new location
 	}
 	return startDetached(p.Binary, "--background")
 }
 
-const uninstallKeyPath = `Software\Microsoft\Windows\CurrentVersion\Uninstall\MyPC`
-
-// registerInstalledApp lists MyPC under Settings > Apps > Installed apps (per
-// user, no admin rights) and adds a Start menu shortcut to the dashboard.
-func registerInstalledApp(p Paths) {
-	if k, _, err := registry.CreateKey(registry.CURRENT_USER, uninstallKeyPath, registry.SET_VALUE); err == nil {
-		size := uint32(0)
-		if st, err := os.Stat(p.Binary); err == nil {
-			size = uint32(st.Size() / 1024)
-		}
-		_ = k.SetStringValue("DisplayName", "MyPC")
-		_ = k.SetStringValue("DisplayVersion", version)
-		_ = k.SetStringValue("Publisher", "Aarit Poddar")
-		_ = k.SetStringValue("DisplayIcon", p.Binary+",0")
-		_ = k.SetStringValue("InstallLocation", p.Dir)
-		_ = k.SetStringValue("UninstallString", fmt.Sprintf(`"%s" --uninstall`, p.Binary))
-		_ = k.SetStringValue("URLInfoAbout", siteURL)
-		_ = k.SetDWordValue("EstimatedSize", size)
-		_ = k.SetDWordValue("NoModify", 1)
-		_ = k.SetDWordValue("NoRepair", 1)
-		k.Close()
-	}
-	if siteURL != "" {
-		_ = os.WriteFile(startMenuShortcut(), []byte(fmt.Sprintf(
-			"[InternetShortcut]\r\nURL=%s/dashboard\r\nIconFile=%s\r\nIconIndex=0\r\n", siteURL, p.Binary)), 0o644)
+// cleanupLegacy removes what agents before 2.0 left behind.
+func cleanupLegacy(p Paths) {
+	_ = os.Remove(legacyBinary(p))
+	_ = os.Remove(legacyBinary(p) + ".new")
+	_ = os.Remove(filepath.Join(os.Getenv("APPDATA"), `Microsoft\Windows\Start Menu\Programs\MyPC.url`))
+	if installedByInstaller(p.Binary) {
+		_ = registry.DeleteKey(registry.CURRENT_USER, uninstallKeyPath) // the installer has its own entry
 	}
 }
 
-func startMenuShortcut() string {
-	return filepath.Join(os.Getenv("APPDATA"), `Microsoft\Windows\Start Menu\Programs\MyPC.url`)
+const uninstallKeyPath = `Software\Microsoft\Windows\CurrentVersion\Uninstall\MyPC`
+
+// registerInstalledApp lists MyPC under Settings > Apps > Installed apps when
+// it was installed without the installer (per user, no admin rights).
+func registerInstalledApp(p Paths) {
+	k, _, err := registry.CreateKey(registry.CURRENT_USER, uninstallKeyPath, registry.SET_VALUE)
+	if err != nil {
+		return
+	}
+	defer k.Close()
+	size := uint32(0)
+	if st, err := os.Stat(p.Binary); err == nil {
+		size = uint32(st.Size() / 1024)
+	}
+	_ = k.SetStringValue("DisplayName", "MyPC")
+	_ = k.SetStringValue("DisplayVersion", version)
+	_ = k.SetStringValue("Publisher", "Aarit Poddar")
+	_ = k.SetStringValue("DisplayIcon", p.Binary+",0")
+	_ = k.SetStringValue("InstallLocation", filepath.Dir(p.Binary))
+	_ = k.SetStringValue("UninstallString", fmt.Sprintf(`"%s" --uninstall`, p.Binary))
+	_ = k.SetStringValue("URLInfoAbout", siteURL)
+	_ = k.SetDWordValue("EstimatedSize", size)
+	_ = k.SetDWordValue("NoModify", 1)
+	_ = k.SetDWordValue("NoRepair", 1)
 }
 
 func startDetached(path string, args ...string) error {
@@ -166,35 +281,25 @@ func copyFile(src, dst string) error {
 	return os.Rename(tmp, dst)
 }
 
-// uninstallAgent reverses installAndLaunch and forgets the pairing.
+// uninstallAgent stops the agent and forgets the pairing. The installer's
+// uninstaller calls it before deleting the program files.
 func uninstallAgent(p Paths, cfg Config) error {
+	stopOtherAgents("")
+	_ = runHidden("schtasks.exe", "/Delete", "/TN", wakeTaskName, "/F")
+	if isPackaged() {
+		return removeConfig(p) // the Store owns the app itself
+	}
 	if k, err := registry.OpenKey(registry.CURRENT_USER, runKeyPath, registry.SET_VALUE); err == nil {
 		_ = k.DeleteValue(runValueName)
 		k.Close()
 	}
-	_ = runHidden("schtasks.exe", "/Delete", "/TN", wakeTaskName, "/F")
-	if isPackaged() {
-		// The Store owns the app itself; just forget the pairing.
-		return removeConfig(p)
-	}
 	_ = registry.DeleteKey(registry.CURRENT_USER, uninstallKeyPath)
-	_ = os.Remove(startMenuShortcut())
+	cleanupLegacy(p)
 	if err := removeConfig(p); err != nil {
 		return err
 	}
-
-	self, _ := os.Executable()
-	if samePath(self, p.Binary) {
-		// A running program can't delete itself: ask cmd to do it once we exit.
-		c := hidden("cmd.exe", "/C", fmt.Sprintf(`ping 127.0.0.1 -n 3 >nul & del /f /q "%s"`, p.Binary))
-		return c.Start()
-	}
-	if agentRunning() {
-		_ = runHidden("taskkill.exe", "/F", "/IM", binaryName)
-		time.Sleep(time.Second)
-	}
-	if err := os.Remove(p.Binary); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
+	if self, _ := os.Executable(); !samePath(self, p.Binary) && !installedByInstaller(p.Binary) {
+		_ = os.Remove(p.Binary)
 	}
 	return nil
 }
