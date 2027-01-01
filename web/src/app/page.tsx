@@ -41,6 +41,15 @@ export default function Home() {
           </div>
         ))}
       </section>
+
+      <footer className="mt-10 flex justify-center gap-6 text-sm text-muted">
+        <a href="/privacy" className="hover:text-text">
+          Privacy
+        </a>
+        <a href="/terms" className="hover:text-text">
+          Terms
+        </a>
+      </footer>
     </main>
   );
 }
