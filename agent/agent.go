@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log"
 	"os"
 	"runtime"
+	"sync"
 	"time"
 )
 
@@ -24,6 +26,13 @@ type agent struct {
 	api   *API
 	apps  []App
 	nudge chan struct{}
+	// direct carries verified commands straight from realtime nudges.
+	direct chan Command
+	key    []byte
+	// seen stops a command running twice (nudge and poll can both deliver it).
+	seen map[string]time.Time
+	// wg tracks results still being reported.
+	wg sync.WaitGroup
 	// upload is swappable for tests.
 	upload func(ctx context.Context, siteURL, token, commandID string, jpeg []byte) error
 }
@@ -36,6 +45,9 @@ func newAgent(cfg Config, paths Paths, plat Platform) *agent {
 		api:    newAPI(cfg.SupabaseURL, cfg.SupabaseKey),
 		apps:   loadApps(paths, builtinApps()),
 		nudge:  make(chan struct{}, 1),
+		direct: make(chan Command, 32),
+		key:    tokenKey(cfg.Token),
+		seen:   map[string]time.Time{},
 		upload: UploadScreenshot,
 	}
 }
@@ -46,6 +58,18 @@ func (a *agent) poke() {
 	case a.nudge <- struct{}{}:
 	default:
 	}
+}
+
+// onNudge runs a signed command immediately, or falls back to fetching.
+func (a *agent) onNudge(payload json.RawMessage) {
+	if c, ok := verifyNudge(a.key, payload, time.Now()); ok {
+		select {
+		case a.direct <- c:
+			return
+		default:
+		}
+	}
+	a.poke()
 }
 
 func (a *agent) host() HostReport {
@@ -81,7 +105,7 @@ func (a *agent) run(ctx context.Context) error {
 		return err
 	}
 	rt.OnConnect = a.poke
-	rt.OnNudge = a.poke
+	rt.OnNudge = a.onNudge
 	go rt.Run(ctx)
 
 	hb := time.NewTicker(heartbeatEvery)
@@ -99,7 +123,12 @@ func (a *agent) run(ctx context.Context) error {
 			shutdownCtx, c := context.WithTimeout(context.Background(), 3*time.Second)
 			_ = a.heartbeatState(shutdownCtx, "off")
 			c()
+			a.wg.Wait()
 			return ctx.Err()
+		case cmd := <-a.direct:
+			release := a.plat.KeepAwake()
+			a.runOnce(ctx, cmd)
+			release()
 		case <-a.nudge:
 			if err := a.fetchAndRun(ctx); errors.Is(err, errRemoved) {
 				return err
@@ -142,9 +171,36 @@ func (a *agent) fetchAndRun(ctx context.Context) error {
 		return err
 	}
 	for _, c := range cmds {
-		a.execute(ctx, c)
+		a.runOnce(ctx, c)
 	}
 	return nil
+}
+
+func (a *agent) runOnce(ctx context.Context, c Command) {
+	now := time.Now()
+	if _, dup := a.seen[c.ID]; dup {
+		return
+	}
+	if len(a.seen) > 500 {
+		for id, at := range a.seen {
+			if now.Sub(at) > time.Hour {
+				delete(a.seen, id)
+			}
+		}
+	}
+	a.seen[c.ID] = now
+	a.execute(ctx, c)
+}
+
+// report sends a result without blocking the next command.
+func (a *agent) report(c Command, ok bool, result any, err error) {
+	a.wg.Add(1)
+	go func() {
+		defer a.wg.Done()
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		a.complete(ctx, c, ok, result, err)
+	}()
 }
 
 func (a *agent) complete(ctx context.Context, c Command, ok bool, result any, err error) {
@@ -161,7 +217,7 @@ func (a *agent) execute(ctx context.Context, c Command) {
 	log.Printf("command %s %s %s", c.ID, c.Type, string(c.Params))
 	p, err := parseCommand(c)
 	if err != nil {
-		a.complete(ctx, c, false, nil, err)
+		a.report(c, false, nil, err)
 		return
 	}
 
@@ -224,6 +280,10 @@ func (a *agent) execute(ctx context.Context, c Command) {
 		err = a.plat.OpenURL(p.URL)
 	case "message":
 		err = a.plat.Message(p.Text)
+	case "keys":
+		err = a.plat.Keys(p.Key)
+	case "clipboard":
+		err = a.plat.Clipboard(p.Text)
 	case "wake_checks":
 		err = a.plat.SetWakeChecks(p.Enabled)
 		if err == nil {
@@ -239,7 +299,7 @@ func (a *agent) execute(ctx context.Context, c Command) {
 			}
 		}
 	}
-	a.complete(ctx, c, err == nil, result, err)
+	a.report(c, err == nil, result, err)
 }
 
 func (a *agent) findApp(id string) (App, bool) {

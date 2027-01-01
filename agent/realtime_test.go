@@ -60,7 +60,7 @@ func TestRealtimeJoinsAndNudges(t *testing.T) {
 	}
 	connected, nudged := make(chan struct{}, 1), make(chan struct{}, 1)
 	r.OnConnect = func() { connected <- struct{}{} }
-	r.OnNudge = func() { nudged <- struct{}{} }
+	r.OnNudge = func(json.RawMessage) { nudged <- struct{}{} }
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

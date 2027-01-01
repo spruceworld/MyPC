@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // fakePlatform records calls in order.
@@ -40,6 +41,8 @@ func (f *fakePlatform) OpenApp(a App) error         { return f.rec("app:" + a.ID
 func (f *fakePlatform) OpenURL(string) error        { return f.rec("url") }
 func (f *fakePlatform) Screenshot() ([]byte, error) { return []byte{0xFF, 0xD8}, f.rec("screenshot") }
 func (f *fakePlatform) Message(string) error        { return f.rec("message") }
+func (f *fakePlatform) Keys(k string) error         { return f.rec("keys:" + k) }
+func (f *fakePlatform) Clipboard(string) error      { return f.rec("clipboard") }
 func (f *fakePlatform) SetWakeChecks(bool) error    { return f.rec("wake") }
 func (f *fakePlatform) WakeChecksEnabled() bool     { return false }
 func (f *fakePlatform) KeepAwake() func()           { return func() {} }
@@ -51,6 +54,7 @@ type fakeServer struct {
 	events  []string // rpc names + details, in order
 	pending []Command
 	removed bool
+	fetches int
 }
 
 func (s *fakeServer) handler(platform *fakePlatform) http.Handler {
@@ -72,6 +76,7 @@ func (s *fakeServer) handler(platform *fakePlatform) http.Handler {
 		}
 		switch fn {
 		case "agent_pending":
+			s.fetches++
 			_ = json.NewEncoder(w).Encode(s.pending)
 			s.pending = nil
 		case "agent_complete":
@@ -98,6 +103,13 @@ func boolStr(v any) string {
 
 func itoa(i int) string { return string(rune('0' + i)) }
 
+// run fetches, executes and waits for async reports.
+func run(a *agent) error {
+	err := a.fetchAndRun(context.Background())
+	a.wg.Wait()
+	return err
+}
+
 func newTestAgent(t *testing.T, srv *fakeServer) (*agent, *fakePlatform) {
 	t.Helper()
 	plat := &fakePlatform{fail: map[string]error{}}
@@ -113,7 +125,7 @@ func newTestAgent(t *testing.T, srv *fakeServer) (*agent, *fakePlatform) {
 func TestShutdownReportsBeforeGoingDark(t *testing.T) {
 	srv := &fakeServer{pending: []Command{cmd("shutdown", `{"delay":0}`)}}
 	a, plat := newTestAgent(t, srv)
-	if err := a.fetchAndRun(context.Background()); err != nil {
+	if err := run(a); err != nil {
 		t.Fatal(err)
 	}
 	// shutdown.exe is scheduled (with a grace delay), then success and state are reported.
@@ -126,7 +138,7 @@ func TestShutdownReportsBeforeGoingDark(t *testing.T) {
 func TestSleepReportsFirst(t *testing.T) {
 	srv := &fakeServer{pending: []Command{cmd("sleep", `{}`)}}
 	a, plat := newTestAgent(t, srv)
-	_ = a.fetchAndRun(context.Background())
+	_ = run(a)
 	want := "complete:ok:after=0,heartbeat:sleeping"
 	if strings.Join(srv.events, ",") != want || len(plat.calls) != 1 || plat.calls[0] != "sleep" {
 		t.Fatalf("events %v calls %v", srv.events, plat.calls)
@@ -137,7 +149,7 @@ func TestFailuresAreReported(t *testing.T) {
 	srv := &fakeServer{pending: []Command{cmd("lock", `{}`), cmd("open_app", `{"id":"spotify"}`), cmd("rm_rf", `{}`)}}
 	a, plat := newTestAgent(t, srv)
 	plat.fail["lock"] = errors.New("nope")
-	_ = a.fetchAndRun(context.Background())
+	_ = run(a)
 	if strings.Join(srv.events, ",") != "complete:fail:after=1,complete:fail:after=1,complete:fail:after=1" {
 		t.Fatalf("events %v", srv.events)
 	}
@@ -146,7 +158,7 @@ func TestFailuresAreReported(t *testing.T) {
 func TestAllowlistedAppOpens(t *testing.T) {
 	srv := &fakeServer{pending: []Command{cmd("open_app", `{"id":"notepad"}`)}}
 	a, plat := newTestAgent(t, srv)
-	_ = a.fetchAndRun(context.Background())
+	_ = run(a)
 	if len(plat.calls) != 1 || plat.calls[0] != "app:notepad" || srv.events[0] != "complete:ok:after=1" {
 		t.Fatalf("events %v calls %v", srv.events, plat.calls)
 	}
@@ -157,13 +169,13 @@ func TestScreenshotIsUploaded(t *testing.T) {
 	a, _ := newTestAgent(t, srv)
 	var got []byte
 	a.upload = func(_ context.Context, _, token, id string, jpeg []byte) error {
-		if token != "tok" || id != "x" {
+		if token != "tok" || id == "" {
 			t.Errorf("bad upload args %q %q", token, id)
 		}
 		got = jpeg
 		return nil
 	}
-	_ = a.fetchAndRun(context.Background())
+	_ = run(a)
 	if len(got) != 2 || len(srv.events) != 0 {
 		t.Fatalf("upload %v events %v (web app completes screenshots)", got, srv.events)
 	}
@@ -172,7 +184,7 @@ func TestScreenshotIsUploaded(t *testing.T) {
 func TestRemovedDeviceIsDetected(t *testing.T) {
 	srv := &fakeServer{removed: true}
 	a, _ := newTestAgent(t, srv)
-	if err := a.fetchAndRun(context.Background()); !errors.Is(err, errRemoved) {
+	if err := run(a); !errors.Is(err, errRemoved) {
 		t.Fatalf("want errRemoved, got %v", err)
 	}
 }
@@ -205,5 +217,34 @@ func TestConfigRoundTrip(t *testing.T) {
 	st, _ := os.Stat(p.Config)
 	if st.Mode().Perm()&0o077 != 0 {
 		t.Fatalf("config readable by others: %v", st.Mode())
+	}
+}
+
+func TestSignedNudgeRunsWithoutFetchAndOnlyOnce(t *testing.T) {
+	c := cmd("keys", `{"key":"right"}`)
+	srv := &fakeServer{pending: []Command{c}} // the poll would deliver it again
+	a, plat := newTestAgent(t, srv)
+	n := signedNudge{V: 1, ID: c.ID, Type: c.Type, Params: string(c.Params), TS: time.Now().UnixMilli()}
+	a.onNudge(makeNudge(a.key, n))
+
+	got := <-a.direct
+	a.runOnce(context.Background(), got)
+	a.wg.Wait()
+	if srv.fetches != 0 || len(plat.calls) != 1 || plat.calls[0] != "keys:right" {
+		t.Fatalf("fetches %d calls %v", srv.fetches, plat.calls)
+	}
+	_ = run(a) // poll returns the same id: must not run twice
+	if len(plat.calls) != 1 {
+		t.Fatalf("ran twice: %v", plat.calls)
+	}
+}
+
+func TestUnsignedNudgeFallsBackToFetch(t *testing.T) {
+	a, _ := newTestAgent(t, &fakeServer{})
+	a.onNudge(json.RawMessage(`{}`))
+	select {
+	case <-a.nudge:
+	default:
+		t.Fatal("unsigned nudge should trigger a fetch")
 	}
 }

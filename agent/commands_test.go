@@ -2,10 +2,17 @@ package main
 
 import (
 	"encoding/json"
+	"strconv"
+	"sync/atomic"
 	"testing"
 )
 
-func cmd(t, params string) Command { return Command{ID: "x", Type: t, Params: json.RawMessage(params)} }
+var cmdSeq atomic.Int64
+
+// cmd builds a test command with a unique id.
+func cmd(t, params string) Command {
+	return Command{ID: "c" + strconv.FormatInt(cmdSeq.Add(1), 10), Type: t, Params: json.RawMessage(params)}
+}
 
 func TestParseCommandAccepts(t *testing.T) {
 	cases := []struct {
@@ -20,6 +27,8 @@ func TestParseCommandAccepts(t *testing.T) {
 		{cmd("open_url", `{"url":"https://example.com/a?b=1"}`), parsed{Type: "open_url", URL: "https://example.com/a?b=1"}},
 		{cmd("message", `{"text":"  dinner's ready  "}`), parsed{Type: "message", Text: "dinner's ready"}},
 		{cmd("wake_checks", `{"enabled":true}`), parsed{Type: "wake_checks", Enabled: true}},
+		{cmd("keys", `{"key":"f5"}`), parsed{Type: "keys", Key: "f5"}},
+		{cmd("clipboard", `{"text":"hello"}`), parsed{Type: "clipboard", Text: "hello"}},
 	}
 	for _, tc := range cases {
 		got, err := parseCommand(tc.c)
@@ -49,6 +58,8 @@ func TestParseCommandRejects(t *testing.T) {
 		cmd("message", `{"text":"   "}`),
 		cmd("wake_checks", `{"enabled":"yes"}`),
 		cmd("lock", `not json`),
+		cmd("keys", `{"key":"ctrl+alt+del"}`),
+		cmd("clipboard", `{"text":""}`),
 	}
 	for _, c := range bad {
 		if _, err := parseCommand(c); err == nil {

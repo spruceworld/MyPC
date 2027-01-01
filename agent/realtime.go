@@ -21,7 +21,8 @@ type Realtime struct {
 	topic string
 	// Connected reports connection changes, so the agent can fetch on (re)connect.
 	OnConnect func()
-	OnNudge   func()
+	// OnNudge receives the broadcast's inner payload (may be empty).
+	OnNudge func(payload json.RawMessage)
 }
 
 func newRealtime(supabaseURL, key, topic string) (*Realtime, error) {
@@ -159,7 +160,11 @@ func (r *Realtime) session(parent context.Context) error {
 			}
 		case m.Event == "broadcast" && m.Topic == "realtime:"+r.topic:
 			if r.OnNudge != nil {
-				r.OnNudge()
+				var b struct {
+					Payload json.RawMessage `json:"payload"`
+				}
+				_ = json.Unmarshal(m.Payload, &b)
+				r.OnNudge(b.Payload)
 			}
 		case m.Event == "phx_error" || m.Event == "phx_close":
 			if m.Topic == "realtime:"+r.topic {
