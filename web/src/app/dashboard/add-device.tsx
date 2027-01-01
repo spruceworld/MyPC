@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { CheckCircle2, Copy, Download } from "lucide-react";
+import { CheckCircle2, Copy, Download, Store } from "lucide-react";
 import { getSupabase } from "@/lib/supabase/client";
 import { setupDownloadUrl } from "@/lib/download";
+import { MS_STORE_ID } from "@/lib/env";
 import type { Device } from "@/lib/types";
 import { Sheet, ghostButton, inputClass, primaryButton } from "./ui";
 
@@ -127,6 +128,16 @@ export function AddDevice({
                   <span className="break-all">{shortLink.replace(/^https?:\/\//, "")}</span>
                   <Copy className={`size-4 shrink-0 ${copied ? "text-accent" : "text-muted"}`} />
                 </button>
+                {MS_STORE_ID && (
+                  <a
+                    href={`https://apps.microsoft.com/detail/${MS_STORE_ID}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className={`${ghostButton} h-9 text-sm`}
+                  >
+                    <Store className="size-4" /> Get it from Microsoft Store
+                  </a>
+                )}
                 {downloadUrl && (
                   <a href={downloadUrl} className={`${ghostButton} h-9 text-sm`}>
                     <Download className="size-4" /> Already on the PC? Download MyPC Setup

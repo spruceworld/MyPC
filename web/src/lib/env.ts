@@ -13,3 +13,7 @@ export function assertSupabaseEnv() {
     );
   }
 }
+
+// Microsoft Store product ID (Partner Center > Product identity, e.g. 9NXXXXXXXXXX).
+// When set, pairing offers "Get it from Microsoft", which installs without warnings.
+export const MS_STORE_ID = process.env.NEXT_PUBLIC_MS_STORE_ID ?? "";
