@@ -10,6 +10,7 @@ import (
 	"image/jpeg"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -29,15 +30,29 @@ var (
 	kernel32 = windows.NewLazySystemDLL("kernel32.dll")
 	powrprof = windows.NewLazySystemDLL("powrprof.dll")
 
-	procLockWorkStation         = user32.NewProc("LockWorkStation")
-	procExitWindowsEx           = user32.NewProc("ExitWindowsEx")
-	procKeybdEvent              = user32.NewProc("keybd_event")
-	procMessageBoxW             = user32.NewProc("MessageBoxW")
-	procSetSuspendState         = powrprof.NewProc("SetSuspendState")
-	procGetSystemPowerStatus    = kernel32.NewProc("GetSystemPowerStatus")
-	procGlobalMemoryStatusEx    = kernel32.NewProc("GlobalMemoryStatusEx")
-	procGetTickCount64          = kernel32.NewProc("GetTickCount64")
-	procSetThreadExecutionState = kernel32.NewProc("SetThreadExecutionState")
+	procLockWorkStation            = user32.NewProc("LockWorkStation")
+	procExitWindowsEx              = user32.NewProc("ExitWindowsEx")
+	procKeybdEvent                 = user32.NewProc("keybd_event")
+	procMessageBoxW                = user32.NewProc("MessageBoxW")
+	procInitiateShutdownW          = windows.NewLazySystemDLL("advapi32.dll").NewProc("InitiateShutdownW")
+	procAbortSystemShutdownW       = windows.NewLazySystemDLL("advapi32.dll").NewProc("AbortSystemShutdownW")
+	procRegisterApplicationRestart = kernel32.NewProc("RegisterApplicationRestart")
+	procOpenClipboard              = user32.NewProc("OpenClipboard")
+	procCloseClipboard             = user32.NewProc("CloseClipboard")
+	procEmptyClipboard             = user32.NewProc("EmptyClipboard")
+	procSetClipboardData           = user32.NewProc("SetClipboardData")
+	procCreateWindowExWClip        = user32.NewProc("CreateWindowExW")
+	procDestroyWindowClip          = user32.NewProc("DestroyWindow")
+	procGlobalAlloc                = kernel32.NewProc("GlobalAlloc")
+	procGlobalFree                 = kernel32.NewProc("GlobalFree")
+	procGlobalLock                 = kernel32.NewProc("GlobalLock")
+	procGlobalUnlock               = kernel32.NewProc("GlobalUnlock")
+	procRtlMoveMemory              = kernel32.NewProc("RtlMoveMemory")
+	procSetSuspendState            = powrprof.NewProc("SetSuspendState")
+	procGetSystemPowerStatus       = kernel32.NewProc("GetSystemPowerStatus")
+	procGlobalMemoryStatusEx       = kernel32.NewProc("GlobalMemoryStatusEx")
+	procGetTickCount64             = kernel32.NewProc("GetTickCount64")
+	procSetThreadExecutionState    = kernel32.NewProc("SetThreadExecutionState")
 )
 
 const (
@@ -56,6 +71,9 @@ const (
 	mbTopmost         = 0x40000
 
 	createNoWindow = 0x08000000
+	gmemMoveable   = 0x0002
+	cfUnicodeText  = 13
+	hwndMessage    = ^uintptr(2) // HWND_MESSAGE (-3)
 
 	wakeTaskName = "MyPC Wake Check"
 )
@@ -88,18 +106,73 @@ func runHidden(name string, args ...string) error {
 }
 
 func (w *winPlatform) Shutdown(delay int) error {
-	return runHidden("shutdown.exe", "/s", "/t", fmt.Sprint(delay), "/c", "Shutting down from MyPC")
+	return initiateShutdown(delay, shutdownPoweroff, "Shutting down from MyPC")
 }
 
+// Restart asks Windows to reopen registered apps afterwards. With "Use my
+// sign-in info to automatically finish setting up" turned on (Settings >
+// Accounts > Sign-in options), Windows also signs back in and locks, so
+// MyPC is reachable again without anyone at the keyboard.
 func (w *winPlatform) Restart(delay int) error {
-	return runHidden("shutdown.exe", "/r", "/t", fmt.Sprint(delay), "/c", "Restarting from MyPC")
+	return initiateShutdown(delay, shutdownRestart|shutdownRestartApps, "Restarting from MyPC")
 }
 
 func (w *winPlatform) CancelShutdown() error {
-	if err := runHidden("shutdown.exe", "/a"); err != nil {
+	if r, _, _ := procAbortSystemShutdownW.Call(0); r == 0 {
 		return errors.New("no shutdown was scheduled")
 	}
 	return nil
+}
+
+const (
+	shutdownForceOthers = 0x01
+	shutdownForceSelf   = 0x02
+	shutdownRestart     = 0x04
+	shutdownPoweroff    = 0x08
+	shutdownRestartApps = 0x80
+	reasonPlannedOther  = 0x80000000
+)
+
+// initiateShutdown is what shutdown.exe does, without starting another
+// program: enable the shutdown privilege and call InitiateShutdownW. Like
+// "shutdown /t N" with N > 0, open apps are closed rather than allowed to
+// block it (nobody is at the PC to click "Shut down anyway").
+func initiateShutdown(delay int, flags uint32, message string) error {
+	if err := enablePrivilege("SeShutdownPrivilege"); err != nil {
+		return fmt.Errorf("shutdown privilege: %w", err)
+	}
+	if delay > 0 {
+		flags |= shutdownForceOthers | shutdownForceSelf
+	}
+	msg, _ := windows.UTF16PtrFromString(message)
+	r, _, _ := procInitiateShutdownW.Call(0, uintptr(unsafe.Pointer(msg)), uintptr(delay), uintptr(flags), reasonPlannedOther)
+	if r != 0 {
+		return fmt.Errorf("shutdown failed: %w", syscall.Errno(r))
+	}
+	return nil
+}
+
+func enablePrivilege(name string) error {
+	var tok windows.Token
+	if err := windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_ADJUST_PRIVILEGES|windows.TOKEN_QUERY, &tok); err != nil {
+		return err
+	}
+	defer tok.Close()
+	var luid windows.LUID
+	n, _ := windows.UTF16PtrFromString(name)
+	if err := windows.LookupPrivilegeValue(nil, n, &luid); err != nil {
+		return err
+	}
+	tp := windows.Tokenprivileges{PrivilegeCount: 1}
+	tp.Privileges[0] = windows.LUIDAndAttributes{Luid: luid, Attributes: windows.SE_PRIVILEGE_ENABLED}
+	return windows.AdjustTokenPrivileges(tok, false, &tp, 0, nil, nil)
+}
+
+// registerRestart asks Windows to start the agent again after a restart with
+// apps (and after a crash).
+func registerRestart() {
+	arg, _ := windows.UTF16PtrFromString("--background")
+	procRegisterApplicationRestart.Call(uintptr(unsafe.Pointer(arg)), 0)
 }
 
 func (w *winPlatform) Sleep() error     { return suspend(false) }
@@ -212,20 +285,46 @@ func (w *winPlatform) Keys(key string) error {
 	return nil
 }
 
-// Clipboard puts text on the PC's clipboard through clip.exe, which reads
-// UTF-16 when the input starts with a byte order mark.
+// Clipboard puts text on the PC's clipboard with the Win32 clipboard API.
 func (w *winPlatform) Clipboard(text string) error {
-	u := windows.StringToUTF16(text)
-	u = u[:len(u)-1] // drop the terminating NUL
-	buf := make([]byte, 2+2*len(u))
-	buf[0], buf[1] = 0xFF, 0xFE
-	for i, c := range u {
-		buf[2+2*i], buf[3+2*i] = byte(c), byte(c>>8)
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+
+	// SetClipboardData needs an owner window; a message-only one is invisible.
+	cls, _ := windows.UTF16PtrFromString("STATIC")
+	hwnd, _, _ := procCreateWindowExWClip.Call(0, uintptr(unsafe.Pointer(cls)), 0, 0, 0, 0, 0, 0, hwndMessage, 0, 0, 0)
+	if hwnd != 0 {
+		defer procDestroyWindowClip.Call(hwnd)
 	}
-	c := hidden("clip.exe")
-	c.Stdin = bytes.NewReader(buf)
-	if out, err := c.CombinedOutput(); err != nil {
-		return fmt.Errorf("clipboard: %v %s", err, strings.TrimSpace(string(out)))
+	opened := false
+	for i := 0; i < 20; i++ { // another app may hold the clipboard briefly
+		if r, _, _ := procOpenClipboard.Call(hwnd); r != 0 {
+			opened = true
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if !opened {
+		return errors.New("the clipboard is busy; try again")
+	}
+	defer procCloseClipboard.Call()
+	procEmptyClipboard.Call()
+
+	u := windows.StringToUTF16(text) // NUL-terminated
+	mem, _, _ := procGlobalAlloc.Call(gmemMoveable, uintptr(len(u)*2))
+	if mem == 0 {
+		return errors.New("clipboard: out of memory")
+	}
+	ptr, _, _ := procGlobalLock.Call(mem)
+	if ptr == 0 {
+		procGlobalFree.Call(mem)
+		return errors.New("clipboard: lock failed")
+	}
+	procRtlMoveMemory.Call(ptr, uintptr(unsafe.Pointer(&u[0])), uintptr(len(u)*2))
+	procGlobalUnlock.Call(mem)
+	if r, _, err := procSetClipboardData.Call(cfUnicodeText, mem); r == 0 {
+		procGlobalFree.Call(mem)
+		return fmt.Errorf("clipboard: %w", err)
 	}
 	return nil
 }
