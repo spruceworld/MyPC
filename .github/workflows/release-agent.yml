@@ -1,0 +1,68 @@
+name: Release agent
+
+# Builds the Windows agent with your project's public settings baked in and
+# publishes it to the public "downloads" bucket, where the dashboard's
+# Download button points.
+#
+# Repository settings -> Secrets and variables -> Actions:
+#   variables: SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, SITE_URL
+#   secret:    SUPABASE_SECRET_KEY   (only used to upload the file)
+
+on:
+  push:
+    branches: [main]
+    paths: ["agent/**", ".github/workflows/release-agent.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: agent
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: agent/go.mod
+          cache-dependency-path: agent/go.sum
+      - run: go test ./...
+      - name: Build
+        env:
+          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ vars.SUPABASE_PUBLISHABLE_KEY }}
+          SITE_URL: ${{ vars.SITE_URL }}
+        run: |
+          version="$(date -u +%Y.%m.%d)-${GITHUB_SHA::7}"
+          GOOS=windows GOARCH=amd64 go build -trimpath -o mypc-agent.exe -ldflags "-H windowsgui -s -w \
+            -X main.version=$version \
+            -X main.supabaseURL=$SUPABASE_URL \
+            -X main.supabaseKey=$SUPABASE_PUBLISHABLE_KEY \
+            -X main.siteURL=$SITE_URL" .
+          sha256sum mypc-agent.exe | tee mypc-agent.exe.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mypc-agent
+          path: |
+            agent/mypc-agent.exe
+            agent/mypc-agent.exe.sha256
+      - name: Publish to Supabase Storage
+        env:
+          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: |
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_SECRET_KEY" ]; then
+            echo "::warning::SUPABASE_URL or SUPABASE_SECRET_KEY not set; skipping publish (the build is in the artifact)."
+            exit 0
+          fi
+          auth=(-H "apikey: $SUPABASE_SECRET_KEY")
+          case "$SUPABASE_SECRET_KEY" in *.*.*) auth+=(-H "Authorization: Bearer $SUPABASE_SECRET_KEY");; esac
+          for f in mypc-agent.exe mypc-agent.exe.sha256; do
+            curl --fail-with-body -sS -X POST "$SUPABASE_URL/storage/v1/object/downloads/$f" \
+              "${auth[@]}" -H "x-upsert: true" -H "cache-control: max-age=60" \
+              -H "content-type: application/octet-stream" --data-binary "@$f"
+            echo
+          done
