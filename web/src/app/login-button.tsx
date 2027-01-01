@@ -25,7 +25,7 @@ export function LoginButton() {
       <button
         onClick={signIn}
         disabled={busy}
-        className="inline-flex h-12 items-center gap-3 rounded-full bg-text px-6 text-[15px] font-medium text-bg transition hover:bg-white disabled:opacity-60"
+        className="inline-flex h-12 items-center gap-3 rounded-lg bg-text px-6 text-[15px] font-medium text-bg transition hover:bg-white disabled:opacity-60"
       >
         <svg viewBox="0 0 48 48" className="size-5" aria-hidden>
           <path

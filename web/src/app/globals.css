@@ -8,6 +8,7 @@
   --text: #eceef1;
   --muted: #8b929c;
   --accent: #6ee7b7;
+  --lime: #a3e635;
   --accent-ink: #052e1f;
   --warn: #fbbf24;
   --danger: #f87171;
@@ -21,6 +22,7 @@
   --color-text: var(--text);
   --color-muted: var(--muted);
   --color-accent: var(--accent);
+  --color-lime: var(--lime);
   --color-accent-ink: var(--accent-ink);
   --color-warn: var(--warn);
   --color-danger: var(--danger);
@@ -43,15 +45,3 @@ body {
   background: color-mix(in oklab, var(--accent) 35%, transparent);
 }
 
-@keyframes pulse-dot {
-  0%, 100% { box-shadow: 0 0 0 0 color-mix(in oklab, var(--accent) 60%, transparent); }
-  50% { box-shadow: 0 0 0 5px transparent; }
-}
-
-.dot-online {
-  animation: pulse-dot 2.4s ease-in-out infinite;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .dot-online { animation: none; }
-}

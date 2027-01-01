@@ -29,8 +29,8 @@ export default function Terms() {
 
       <h2>Changes and ending</h2>
       <p>
-        We may change or stop the service, or suspend accounts that misuse it. You can stop at any time by removing
-        your devices, which also uninstalls the agent.
+        We may change or stop the service, or suspend accounts that misuse it. You can stop at any time by removing your
+        devices, which also uninstalls the agent.
       </p>
 
       <h2>Contact</h2>
