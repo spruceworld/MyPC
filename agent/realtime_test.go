@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -86,4 +87,44 @@ func TestRealtimeJoinsAndNudges(t *testing.T) {
 			t.Fatal("timed out waiting for connect/nudge")
 		}
 	}
+}
+
+func TestReconnectDialsAgainImmediately(t *testing.T) {
+	var dials atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		dials.Add(1)
+		c, err := websocket.Accept(w, req, nil)
+		if err != nil {
+			return
+		}
+		defer c.CloseNow()
+		for {
+			if _, _, err := c.Read(req.Context()); err != nil {
+				return
+			}
+		}
+	}))
+	defer srv.Close()
+
+	r, err := newRealtime(srv.URL, "k", "t")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go r.Run(ctx)
+	waitFor(t, func() bool { return dials.Load() == 1 })
+	r.Reconnect()
+	waitFor(t, func() bool { return dials.Load() == 2 })
+}
+
+func waitFor(t *testing.T, ok func() bool) {
+	t.Helper()
+	for i := 0; i < 200; i++ {
+		if ok() {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("timed out")
 }

@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -23,6 +24,7 @@ type Realtime struct {
 	OnConnect func()
 	// OnNudge receives the broadcast's inner payload (may be empty).
 	OnNudge func(payload json.RawMessage)
+	kick    chan struct{}
 }
 
 func newRealtime(supabaseURL, key, topic string) (*Realtime, error) {
@@ -40,7 +42,7 @@ func newRealtime(supabaseURL, key, topic string) (*Realtime, error) {
 	}
 	u.Path += "/realtime/v1/websocket"
 	u.RawQuery = url.Values{"apikey": {key}, "vsn": {"1.0.0"}}.Encode()
-	return &Realtime{wsURL: u.String(), topic: topic}, nil
+	return &Realtime{wsURL: u.String(), topic: topic, kick: make(chan struct{}, 1)}, nil
 }
 
 type phxMessage struct {
@@ -66,12 +68,37 @@ func heartbeatMessage(ref string) phxMessage {
 	return phxMessage{Topic: "phoenix", Event: "heartbeat", Payload: json.RawMessage(`{}`), Ref: &ref}
 }
 
+// Reconnect drops the current connection (if any) and dials again at once.
+func (r *Realtime) Reconnect() {
+	select {
+	case r.kick <- struct{}{}:
+	default:
+	}
+}
+
 // Run keeps a connection open until ctx ends, reconnecting with backoff.
 func (r *Realtime) Run(ctx context.Context) {
 	backoff := time.Second
 	for ctx.Err() == nil {
 		start := time.Now()
-		err := r.session(ctx)
+		sctx, cancel := context.WithCancel(ctx)
+		done := make(chan struct{})
+		var kicked atomic.Bool
+		go func() {
+			select {
+			case <-r.kick:
+				kicked.Store(true)
+				cancel()
+			case <-done:
+			}
+		}()
+		err := r.session(sctx)
+		close(done)
+		cancel()
+		if kicked.Load() {
+			backoff = time.Second
+			continue
+		}
 		if ctx.Err() != nil {
 			return
 		}
@@ -82,9 +109,10 @@ func (r *Realtime) Run(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
+		case <-r.kick:
 		case <-time.After(backoff):
 		}
-		backoff = min(backoff*2, 60*time.Second)
+		backoff = min(backoff*2, 15*time.Second)
 	}
 }
 
@@ -134,7 +162,7 @@ func (r *Realtime) session(parent context.Context) error {
 	}()
 
 	for {
-		rctx, c := context.WithTimeout(ctx, 60*time.Second)
+		rctx, c := context.WithTimeout(ctx, 40*time.Second)
 		_, data, err := conn.Read(rctx)
 		c()
 		if err != nil {

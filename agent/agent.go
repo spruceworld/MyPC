@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"os"
 	"runtime"
@@ -33,6 +34,7 @@ type agent struct {
 	seen map[string]time.Time
 	// wg tracks results still being reported.
 	wg sync.WaitGroup
+	rt *Realtime
 	// upload is swappable for tests.
 	upload func(ctx context.Context, siteURL, token, commandID string, jpeg []byte) error
 }
@@ -107,6 +109,7 @@ func (a *agent) run(ctx context.Context) error {
 	rt.OnConnect = a.poke
 	rt.OnNudge = a.onNudge
 	go rt.Run(ctx)
+	a.rt = rt
 
 	hb := time.NewTicker(heartbeatEvery)
 	poll := time.NewTicker(pollEvery)
@@ -146,6 +149,7 @@ func (a *agent) run(ctx context.Context) error {
 			now := time.Now().Round(0)
 			if now.Sub(lastWall) > 40*time.Second {
 				log.Printf("resumed after %s", now.Sub(lastWall).Round(time.Second))
+				rt.Reconnect() // the old socket died while asleep
 				_ = a.heartbeat(ctx, "online")
 				a.poke()
 			}
@@ -220,6 +224,32 @@ func (a *agent) execute(ctx context.Context, c Command) {
 		a.report(c, false, nil, err)
 		return
 	}
+	if slowCommand(p.Type) {
+		// Screenshots and opening things can take a second or more; keys and
+		// volume presses queued behind them shouldn't wait.
+		a.wg.Add(1)
+		go func() {
+			defer a.wg.Done()
+			a.safeExecute(ctx, c, p)
+		}()
+		return
+	}
+	a.safeExecute(ctx, c, p)
+}
+
+func slowCommand(t string) bool {
+	return t == "screenshot" || t == "open_app" || t == "open_url"
+}
+
+// safeExecute runs one command; a panic fails that command, nothing more.
+func (a *agent) safeExecute(ctx context.Context, c Command, p parsed) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("command %s panicked: %v", c.ID, r)
+			a.report(c, false, nil, fmt.Errorf("internal error: %v", r))
+		}
+	}()
+	var err error
 
 	// Commands that take the PC offline report success first: afterwards
 	// there is nobody left to report.
