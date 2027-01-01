@@ -76,6 +76,8 @@ Windows warns about any downloaded program that isn't code-signed and hasn't bui
 | OV code-signing certificate | about $100–400/year | Signed. The warning fades as downloads build reputation. |
 | [Submit the file to Microsoft](https://www.microsoft.com/wdsi/filesubmission) | free | Clears false positives in Defender. Doesn't sign anything. |
 
+The free route is the **Microsoft Store**: see [docs/microsoft-store.md](docs/microsoft-store.md). The `Store package` workflow builds and install-tests `MyPC.msix`.
+
 Until it's signed, choose *More info → Run anyway* once. After that the agent starts on its own at sign-in.
 
 **Extra apps**: create `%LOCALAPPDATA%\MyPC\apps.json`:
