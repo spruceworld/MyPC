@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"flag"
-	"fmt"
 	"log"
 	"os"
 	"os/signal"
@@ -60,7 +59,13 @@ func main() {
 			log.Print("not paired; exiting")
 			return
 		}
-		cfg, err = pairInteractive(paths, *code)
+		c := *code
+		if c == "" {
+			if self, err := os.Executable(); err == nil {
+				c = codeFromFilename(self)
+			}
+		}
+		cfg, err = pairInteractive(paths, c)
 		if err != nil {
 			fatal(err)
 		}
@@ -108,55 +113,6 @@ func main() {
 		}
 		fatal(err)
 	}
-}
-
-// pairInteractive asks for the code shown on the website and redeems it.
-func pairInteractive(paths Paths, code string) (Config, error) {
-	cfg := Config{
-		SupabaseURL: firstNonEmpty(os.Getenv("MYPC_SUPABASE_URL"), supabaseURL),
-		SupabaseKey: firstNonEmpty(os.Getenv("MYPC_SUPABASE_KEY"), supabaseKey),
-		SiteURL:     strings.TrimRight(firstNonEmpty(os.Getenv("MYPC_SITE_URL"), siteURL), "/"),
-	}
-	if cfg.SupabaseURL == "" || cfg.SupabaseKey == "" {
-		return cfg, errors.New("this build has no server settings; set MYPC_SUPABASE_URL and MYPC_SUPABASE_KEY")
-	}
-
-	con := openConsole("MyPC: connect this PC")
-	defer con.Close()
-	con.Println("")
-	con.Println("  MyPC: control this PC from your phone")
-	con.Println("  ------------------------------------")
-	con.Println("  1. On your phone, open MyPC and tap Add a PC.")
-	con.Println("  2. Type the 8-character code it shows you.")
-	con.Println("")
-
-	api := newAPI(cfg.SupabaseURL, cfg.SupabaseKey)
-	for attempt := 0; attempt < 5; attempt++ {
-		c := code
-		if c == "" || attempt > 0 {
-			c = con.Prompt("  Pairing code: ")
-		}
-		c = normalizeCode(c)
-		if len(c) != 8 {
-			con.Println("  The code has 8 letters and numbers, like ABCD-2345.")
-			continue
-		}
-		res, err := api.Pair(context.Background(), c, describeHost())
-		if err != nil {
-			con.Println("  " + friendlyError(err))
-			continue
-		}
-		cfg.DeviceID, cfg.DeviceName, cfg.Token, cfg.Topic = res.DeviceID, res.DeviceName, res.Token, res.Topic
-		if err := saveConfig(paths, cfg); err != nil {
-			return cfg, err
-		}
-		con.Println("")
-		con.Println(fmt.Sprintf("  Connected as \"%s\". You can close this window.", cfg.DeviceName))
-		con.Println("  MyPC starts automatically when you sign in to Windows.")
-		con.Pause()
-		return cfg, nil
-	}
-	return cfg, errors.New("pairing cancelled")
 }
 
 func normalizeCode(s string) string {

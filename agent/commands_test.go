@@ -88,3 +88,19 @@ func TestNormalizeCode(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+func TestCodeFromFilename(t *testing.T) {
+	cases := map[string]string{
+		`C:\Users\me\Downloads\MyPC-Setup-ABCD2345.exe`:      "ABCD2345",
+		`C:\Users\me\Downloads\MyPC-Setup-abcd-2345 (1).exe`: "ABCD2345",
+		"MyPC Setup ZZZZ9999.exe":                            "ZZZZ9999",
+		"MyPC-Setup.exe":                                     "",
+		"mypc-agent.exe":                                     "",
+		"MyPC-Setup-ABCD23456.exe":                           "",
+	}
+	for in, want := range cases {
+		if got := codeFromFilename(in); got != want {
+			t.Errorf("%s: got %q want %q", in, got, want)
+		}
+	}
+}
