@@ -1,0 +1,94 @@
+name: Windows installer
+
+# Builds MyPC.exe and wraps it in MyPC-Setup.exe (Inno Setup, per user),
+# then proves it on a Windows runner: silent install, files, autostart and
+# Start menu entry present, silent uninstall removes them.
+# The "MyPC-Setup" artifact is what the website serves.
+
+on:
+  push:
+    branches: [main]
+    paths: ["agent/**", "packaging/windows/**", ".github/workflows/windows-installer.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  SUPABASE_URL: ${{ vars.SUPABASE_URL || 'https://zigqyaujkersrytsmhan.supabase.co' }}
+  SUPABASE_PUBLISHABLE_KEY: ${{ vars.SUPABASE_PUBLISHABLE_KEY || 'sb_publishable_q4PNHhTDwhRYARyROlf1Lw_PcGVpmmU' }}
+  SITE_URL: ${{ vars.SITE_URL || 'https://my-pc-brown.vercel.app' }}
+
+jobs:
+  installer:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: agent/go.mod
+          cache-dependency-path: agent/go.sum
+
+      - name: Build MyPC.exe
+        shell: bash
+        working-directory: agent
+        run: |
+          echo "APP_VERSION=2.0.${{ github.run_number }}" >> "$GITHUB_ENV"
+          # Symbols are kept (no -s -w): stripped Go binaries look more
+          # suspicious to antivirus heuristics.
+          go build -trimpath -o ../MyPC.exe -ldflags "-H windowsgui \
+            -X main.version=2.0.${{ github.run_number }}-${GITHUB_SHA::7} \
+            -X main.supabaseURL=${SUPABASE_URL} \
+            -X main.supabaseKey=${SUPABASE_PUBLISHABLE_KEY} \
+            -X main.siteURL=${SITE_URL}" .
+
+      - name: Build MyPC-Setup.exe
+        shell: pwsh
+        run: |
+          $iscc = Get-Command iscc.exe -ErrorAction SilentlyContinue
+          if (-not $iscc) {
+            $p = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+            if (-not (Test-Path $p)) { choco install innosetup -y --no-progress | Out-Null }
+            $iscc = Get-Item $p
+          }
+          & $iscc.Source "/DAppVersion=$env:APP_VERSION" "/DSourceExe=..\..\MyPC.exe" packaging\windows\MyPC.iss
+          if ($LASTEXITCODE) { throw "iscc failed" }
+          Get-Item dist\MyPC-Setup.exe | Format-List Name, Length
+
+      - name: Test install and uninstall
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $p = Start-Process dist\MyPC-Setup.exe -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait -PassThru
+          if ($p.ExitCode) { throw "setup exit $($p.ExitCode)" }
+          $app = Join-Path $env:LOCALAPPDATA "Programs\MyPC\MyPC.exe"
+          if (-not (Test-Path $app)) { throw "MyPC.exe not installed" }
+          $run = (Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run").MyPC
+          if ($run -notlike "*MyPC.exe*--background*") { throw "autostart missing: $run" }
+          $lnk = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\MyPC.lnk"
+          if (-not (Test-Path $lnk)) { throw "Start menu entry missing" }
+          $entry = Get-ChildItem "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall" |
+            Get-ItemProperty | Where-Object DisplayName -eq "MyPC"
+          if (-not $entry) { throw "not listed in Installed apps" }
+          "Installed: $app | autostart: $run | publisher: $($entry.Publisher)"
+
+          # Reinstalling over a running copy must replace it, not fail.
+          $agent = Start-Process $app -ArgumentList "--background" -PassThru
+          Start-Sleep 2
+          $p = Start-Process dist\MyPC-Setup.exe -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait -PassThru
+          if ($p.ExitCode) { throw "reinstall exit $($p.ExitCode)" }
+          "Reinstall over a running agent: ok"
+
+          $unins = Join-Path $env:LOCALAPPDATA "Programs\MyPC\unins000.exe"
+          $p = Start-Process $unins -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES" -Wait -PassThru
+          Start-Sleep 3
+          if (Test-Path $app) { throw "MyPC.exe still present after uninstall" }
+          if ((Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run").MyPC) { throw "autostart left behind" }
+          if (Get-Process MyPC -ErrorAction SilentlyContinue) { throw "agent still running after uninstall" }
+          "Uninstalled cleanly"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MyPC-Setup
+          path: dist/MyPC-Setup.exe
+          if-no-files-found: error
