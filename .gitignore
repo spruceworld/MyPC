@@ -6,3 +6,5 @@ node_modules/
 dist/
 *.exe
 .DS_Store
+/agent/agent
+/agent/mypc-agent
