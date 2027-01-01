@@ -248,3 +248,33 @@ func TestUnsignedNudgeFallsBackToFetch(t *testing.T) {
 		t.Fatal("unsigned nudge should trigger a fetch")
 	}
 }
+
+func TestStaleInteractiveCommandsAreDropped(t *testing.T) {
+	old := time.Now().Add(-5 * time.Minute)
+	fresh := time.Now().Add(-2 * time.Second)
+	cases := []struct {
+		cmd     Command
+		wantRan bool
+	}{
+		{Command{ID: nextID(), Type: "keys", Params: json.RawMessage(`{"key":"right"}`), CreatedAt: old}, false},
+		{Command{ID: nextID(), Type: "keys", Params: json.RawMessage(`{"key":"right"}`), CreatedAt: fresh}, true},
+		{Command{ID: nextID(), Type: "lock", Params: json.RawMessage(`{}`), CreatedAt: old}, true},
+	}
+	for _, tc := range cases {
+		if got := !tc.cmd.CreatedAt.IsZero() && !isPowerType(tc.cmd.Type) && serverNow().Sub(tc.cmd.CreatedAt) > interactiveTTL; got == tc.wantRan {
+			t.Errorf("%s created %s ago: dropped=%v", tc.cmd.Type, time.Since(tc.cmd.CreatedAt).Round(time.Second), got)
+		}
+	}
+}
+
+func TestServerClockSkew(t *testing.T) {
+	defer clockSkew.Store(0)
+	noteServerTime(time.Now().Add(2 * time.Minute).UTC().Format(http.TimeFormat))
+	if d := serverNow().Sub(time.Now()); d < 110*time.Second || d > 130*time.Second {
+		t.Fatalf("skew %s, want about 2m", d)
+	}
+	noteServerTime(time.Now().Add(time.Second).UTC().Format(http.TimeFormat))
+	if clockSkew.Load() != 0 {
+		t.Fatal("sub-3s differences should be ignored")
+	}
+}

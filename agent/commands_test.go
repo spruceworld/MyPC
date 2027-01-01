@@ -88,3 +88,5 @@ func TestNormalizeCode(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+func nextID() string { return "c" + strconv.FormatInt(cmdSeq.Add(1), 10) }

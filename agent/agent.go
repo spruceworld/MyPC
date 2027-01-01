@@ -13,7 +13,11 @@ import (
 )
 
 const (
-	heartbeatEvery = 30 * time.Second
+	heartbeatEvery = 15 * time.Second
+	// Presses (keys, media, volume…) that waited longer than this while the
+	// PC was offline are dropped instead of firing late. Power commands keep
+	// the server's 15-minute window.
+	interactiveTTL = 60 * time.Second
 	// Safety net in case a realtime nudge is lost.
 	pollEvery = 60 * time.Second
 	// Shutdown/restart "now" still waits this long so the result reaches the server.
@@ -33,8 +37,9 @@ type agent struct {
 	// seen stops a command running twice (nudge and poll can both deliver it).
 	seen map[string]time.Time
 	// wg tracks results still being reported.
-	wg sync.WaitGroup
-	rt *Realtime
+	wg        sync.WaitGroup
+	rt        *Realtime
+	lastCrash string
 	// upload is swappable for tests.
 	upload func(ctx context.Context, siteURL, token, commandID string, jpeg []byte) error
 }
@@ -54,6 +59,29 @@ func newAgent(cfg Config, paths Paths, plat Platform) *agent {
 	}
 }
 
+// takeCrashReport loads (once) what the supervisor saved about the last
+// worker crash, to report with heartbeats.
+func (a *agent) takeCrashReport() {
+	if a.paths.LastCrash == "" {
+		return
+	}
+	if b, err := os.ReadFile(a.paths.LastCrash); err == nil {
+		a.lastCrash = string(b)
+		_ = os.Remove(a.paths.LastCrash)
+	}
+}
+
+// alive tells the supervisor the main loop is still turning.
+func (a *agent) alive() {
+	if a.paths.Alive == "" {
+		return
+	}
+	now := time.Now()
+	if os.Chtimes(a.paths.Alive, now, now) != nil {
+		_ = os.WriteFile(a.paths.Alive, nil, 0o600)
+	}
+}
+
 // poke asks the main loop to fetch commands. Bursts collapse into one fetch.
 func (a *agent) poke() {
 	select {
@@ -64,7 +92,7 @@ func (a *agent) poke() {
 
 // onNudge runs a signed command immediately, or falls back to fetching.
 func (a *agent) onNudge(payload json.RawMessage) {
-	if c, ok := verifyNudge(a.key, payload, time.Now()); ok {
+	if c, ok := verifyNudge(a.key, payload, serverNow()); ok {
 		select {
 		case a.direct <- c:
 			return
@@ -78,6 +106,7 @@ func (a *agent) host() HostReport {
 	info := a.plat.Info()
 	info.Apps = appInfos(a.apps)
 	info.WakeChecks = a.plat.WakeChecksEnabled()
+	info.LastCrash = a.lastCrash
 	return HostReport{Platform: runtime.GOOS, Hostname: hostname(), AgentVersion: version, Info: info}
 }
 
@@ -96,6 +125,8 @@ func (a *agent) heartbeat(ctx context.Context, state string) error {
 
 func (a *agent) run(ctx context.Context) error {
 	log.Printf("agent %s starting as %q", version, a.cfg.DeviceName)
+	a.takeCrashReport()
+	a.alive()
 	if err := a.heartbeat(ctx, "online"); errors.Is(err, errRemoved) {
 		return err
 	} else if err != nil {
@@ -145,6 +176,7 @@ func (a *agent) run(ctx context.Context) error {
 				log.Printf("heartbeat: %v", err)
 			}
 		case <-clock.C:
+			a.alive()
 			// Wall-clock jumps mean the PC was asleep: report in and catch up at once.
 			now := time.Now().Round(0)
 			if now.Sub(lastWall) > 40*time.Second {
@@ -224,6 +256,10 @@ func (a *agent) execute(ctx context.Context, c Command) {
 		a.report(c, false, nil, err)
 		return
 	}
+	if !c.CreatedAt.IsZero() && !isPowerType(p.Type) && serverNow().Sub(c.CreatedAt) > interactiveTTL {
+		a.report(c, false, nil, errors.New("dropped: sent while the PC was offline"))
+		return
+	}
 	if slowCommand(p.Type) {
 		// Screenshots and opening things can take a second or more; keys and
 		// volume presses queued behind them shouldn't wait.
@@ -235,6 +271,14 @@ func (a *agent) execute(ctx context.Context, c Command) {
 		return
 	}
 	a.safeExecute(ctx, c, p)
+}
+
+func isPowerType(t string) bool {
+	switch t {
+	case "shutdown", "restart", "cancel_shutdown", "sleep", "hibernate", "sign_out", "lock", "wake_checks":
+		return true
+	}
+	return false
 }
 
 func slowCommand(t string) bool {

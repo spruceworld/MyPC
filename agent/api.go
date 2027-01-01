@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -27,7 +28,7 @@ func newAPI(supabaseURL, key string) *API {
 	return &API{
 		base: strings.TrimRight(supabaseURL, "/"),
 		key:  key,
-		http: &http.Client{Timeout: 20 * time.Second},
+		http: &http.Client{Timeout: 20 * time.Second, Transport: warmTransport},
 	}
 }
 
@@ -57,6 +58,9 @@ func (a *API) rpc(ctx context.Context, fn string, args any, out any) error {
 	setKeyHeaders(req, a.key)
 
 	res, err := a.http.Do(req)
+	if err == nil {
+		noteServerTime(res.Header.Get("Date"))
+	}
 	if err != nil {
 		return err
 	}
@@ -160,7 +164,7 @@ func UploadScreenshot(ctx context.Context, siteURL, token, commandID string, jpe
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("X-Command-Id", commandID)
 	req.Header.Set("Content-Type", "image/jpeg")
-	res, err := (&http.Client{Timeout: 60 * time.Second}).Do(req)
+	res, err := (&http.Client{Timeout: 60 * time.Second, Transport: warmTransport}).Do(req)
 	if err != nil {
 		return err
 	}
@@ -185,3 +189,34 @@ func friendlyError(err error) string {
 	}
 	return "Can't reach the server. Check the internet connection and try again. (" + err.Error() + ")"
 }
+
+// warmTransport keeps one TLS connection to Supabase open between calls.
+// Heartbeats every 15 s keep it in use, so results are reported without a
+// fresh handshake.
+var warmTransport = &http.Transport{
+	Proxy:                 http.ProxyFromEnvironment,
+	ForceAttemptHTTP2:     true,
+	MaxIdleConns:          8,
+	MaxIdleConnsPerHost:   4,
+	IdleConnTimeout:       5 * time.Minute,
+	TLSHandshakeTimeout:   10 * time.Second,
+	ResponseHeaderTimeout: 15 * time.Second,
+}
+
+// clockSkew is the server's clock minus this PC's, learned from response
+// Date headers. PC clocks drift; command ages are judged on server time.
+var clockSkew atomic.Int64
+
+func noteServerTime(date string) {
+	t, err := http.ParseTime(date)
+	if err != nil {
+		return
+	}
+	d := time.Until(t) // Date has 1 s resolution: ignore small differences
+	if d > -3*time.Second && d < 3*time.Second {
+		d = 0
+	}
+	clockSkew.Store(int64(d))
+}
+
+func serverNow() time.Time { return time.Now().Add(time.Duration(clockSkew.Load())) }
