@@ -35,6 +35,8 @@ func (s *stubPlatform) OpenApp(App) error           { return errUnsupported }
 func (s *stubPlatform) OpenURL(string) error        { return errUnsupported }
 func (s *stubPlatform) Screenshot() ([]byte, error) { return nil, errUnsupported }
 func (s *stubPlatform) Message(t string) error      { fmt.Println("message:", t); return nil }
+func (s *stubPlatform) Keys(string) error           { return errUnsupported }
+func (s *stubPlatform) Clipboard(string) error      { return errUnsupported }
 func (s *stubPlatform) SetWakeChecks(on bool) error { s.wake = on; return nil }
 func (s *stubPlatform) WakeChecksEnabled() bool     { return s.wake }
 func (s *stubPlatform) KeepAwake() func()           { return func() {} }

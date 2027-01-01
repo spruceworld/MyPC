@@ -17,6 +17,8 @@ type Platform interface {
 	OpenURL(url string) error
 	Screenshot() ([]byte, error)
 	Message(text string) error
+	Keys(key string) error
+	Clipboard(text string) error
 	SetWakeChecks(enabled bool) error
 	WakeChecksEnabled() bool
 	// KeepAwake asks the OS not to sleep until the returned func is called.

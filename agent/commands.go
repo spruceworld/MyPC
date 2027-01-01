@@ -84,6 +84,16 @@ func parseCommand(c Command) (parsed, error) {
 		if p.Text == "" || utf8.RuneCountInString(p.Text) > 300 {
 			return p, errors.New("message must be 1-300 characters")
 		}
+	case "keys":
+		p.Key = str("key")
+		if !allowedKeys[p.Key] {
+			return p, fmt.Errorf("unknown key %q", p.Key)
+		}
+	case "clipboard":
+		p.Text = str("text")
+		if p.Text == "" || utf8.RuneCountInString(p.Text) > 5000 {
+			return p, errors.New("clipboard text must be 1-5000 characters")
+		}
 	case "wake_checks":
 		b, ok := raw["enabled"].(bool)
 		if !ok {
@@ -94,6 +104,14 @@ func parseCommand(c Command) (parsed, error) {
 		return p, fmt.Errorf("unsupported command %q (update the agent?)", c.Type)
 	}
 	return p, nil
+}
+
+// allowedKeys are the keystrokes the phone can send: a presentation remote
+// plus a couple of window shortcuts. Nothing that can type arbitrary text.
+var allowedKeys = map[string]bool{
+	"left": true, "right": true, "up": true, "down": true,
+	"space": true, "enter": true, "escape": true, "f5": true,
+	"show_desktop": true, "alt_tab": true,
 }
 
 // isPowerTransition says whether a command takes the PC offline, and which state to report.

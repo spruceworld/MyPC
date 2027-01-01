@@ -135,7 +135,7 @@ func tap(vk byte, times int) {
 	for i := 0; i < times; i++ {
 		procKeybdEvent.Call(uintptr(vk), 0, 0, 0)
 		procKeybdEvent.Call(uintptr(vk), 0, keyeventfKeyup, 0)
-		time.Sleep(3 * time.Millisecond)
+		time.Sleep(time.Millisecond)
 	}
 }
 
@@ -163,6 +163,69 @@ func (w *winPlatform) Media(key string) error {
 		tap(vkMediaNext, 1)
 	case "prev":
 		tap(vkMediaPrev, 1)
+	}
+	return nil
+}
+
+const keyeventfExtended = 0x0001
+
+// combo holds modifier keys down, taps the last key, then releases.
+func combo(vks ...byte) {
+	for _, vk := range vks {
+		procKeybdEvent.Call(uintptr(vk), 0, 0, 0)
+	}
+	for i := len(vks) - 1; i >= 0; i-- {
+		procKeybdEvent.Call(uintptr(vks[i]), 0, keyeventfKeyup, 0)
+	}
+}
+
+func extendedTap(vk byte) {
+	procKeybdEvent.Call(uintptr(vk), 0, keyeventfExtended, 0)
+	procKeybdEvent.Call(uintptr(vk), 0, keyeventfExtended|keyeventfKeyup, 0)
+}
+
+func (w *winPlatform) Keys(key string) error {
+	switch key {
+	case "left":
+		extendedTap(0x25)
+	case "up":
+		extendedTap(0x26)
+	case "right":
+		extendedTap(0x27)
+	case "down":
+		extendedTap(0x28)
+	case "space":
+		tap(0x20, 1)
+	case "enter":
+		tap(0x0D, 1)
+	case "escape":
+		tap(0x1B, 1)
+	case "f5":
+		tap(0x74, 1)
+	case "show_desktop":
+		combo(0x5B, 0x44) // Win+D
+	case "alt_tab":
+		combo(0x12, 0x09) // Alt+Tab
+	default:
+		return fmt.Errorf("unknown key %q", key)
+	}
+	return nil
+}
+
+// Clipboard puts text on the PC's clipboard through clip.exe, which reads
+// UTF-16 when the input starts with a byte order mark.
+func (w *winPlatform) Clipboard(text string) error {
+	u := windows.StringToUTF16(text)
+	u = u[:len(u)-1] // drop the terminating NUL
+	buf := make([]byte, 2+2*len(u))
+	buf[0], buf[1] = 0xFF, 0xFE
+	for i, c := range u {
+		buf[2+2*i], buf[3+2*i] = byte(c), byte(c>>8)
+	}
+	c := hidden("clip.exe")
+	c.Stdin = bytes.NewReader(buf)
+	if out, err := c.CombinedOutput(); err != nil {
+		return fmt.Errorf("clipboard: %v %s", err, strings.TrimSpace(string(out)))
 	}
 	return nil
 }
