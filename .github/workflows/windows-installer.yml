@@ -34,11 +34,11 @@ jobs:
         shell: bash
         working-directory: agent
         run: |
-          echo "APP_VERSION=2.0.${{ github.run_number }}" >> "$GITHUB_ENV"
+          echo "APP_VERSION=2.1.${{ github.run_number }}" >> "$GITHUB_ENV"
           # Symbols are kept (no -s -w): stripped Go binaries look more
           # suspicious to antivirus heuristics.
           go build -trimpath -o ../MyPC.exe -ldflags "-H windowsgui \
-            -X main.version=2.0.${{ github.run_number }}-${GITHUB_SHA::7} \
+            -X main.version=2.1.${{ github.run_number }}-${GITHUB_SHA::7} \
             -X main.supabaseURL=${SUPABASE_URL} \
             -X main.supabaseKey=${SUPABASE_PUBLISHABLE_KEY} \
             -X main.siteURL=${SITE_URL}" .
@@ -55,6 +55,42 @@ jobs:
           & $iscc.Source "/DAppVersion=$env:APP_VERSION" "/DSourceExe=..\..\MyPC.exe" packaging\windows\MyPC.iss
           if ($LASTEXITCODE) { throw "iscc failed" }
           Get-Item dist\MyPC-Setup.exe | Format-List Name, Length
+
+      - name: Test supervisor (restart, no orphans, removed device)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $data = Join-Path $env:LOCALAPPDATA "MyPC"
+          New-Item -ItemType Directory -Force $data | Out-Null
+          function Agents { @(Get-Process MyPC -ErrorAction SilentlyContinue) }
+
+          # 1. Unreachable server: the worker retries forever.
+          '{"supabase_url":"https://127.0.0.1:9","supabase_key":"k","device_id":"d","device_name":"CI","token":"t","topic":"x"}' |
+            Set-Content -Encoding ascii (Join-Path $data "config.json")
+          Start-Process .\MyPC.exe -ArgumentList "--background"
+          Start-Sleep 4
+          if ((Agents).Count -ne 2) { throw "expected supervisor + worker, got $((Agents).Count)" }
+          $worker = Get-CimInstance Win32_Process -Filter "Name='MyPC.exe'" | Where-Object CommandLine -like "*--worker*"
+          Stop-Process -Id $worker.ProcessId -Force
+          Start-Sleep 4
+          $again = Get-CimInstance Win32_Process -Filter "Name='MyPC.exe'" | Where-Object CommandLine -like "*--worker*"
+          if (-not $again -or $again.ProcessId -eq $worker.ProcessId) { throw "worker was not restarted" }
+          "Killed worker restarted: ok"
+          $sup = Get-CimInstance Win32_Process -Filter "Name='MyPC.exe'" | Where-Object CommandLine -notlike "*--worker*"
+          Stop-Process -Id $sup.ProcessId -Force
+          Start-Sleep 2
+          if ((Agents).Count -ne 0) { throw "orphan worker left after supervisor died" }
+          "No orphan worker: ok"
+
+          # 2. Real server, unknown token: treated as a removed device; both exit.
+          "{`"supabase_url`":`"$env:SUPABASE_URL`",`"supabase_key`":`"$env:SUPABASE_PUBLISHABLE_KEY`",`"device_id`":`"d`",`"device_name`":`"CI`",`"token`":`"ci-invalid-token`",`"topic`":`"x`"}" |
+            Set-Content -Encoding ascii (Join-Path $data "config.json")
+          Start-Process .\MyPC.exe -ArgumentList "--background"
+          for ($i = 0; $i -lt 30 -and (Agents).Count -gt 0; $i++) { Start-Sleep 1 }
+          if ((Agents).Count -ne 0) { throw "agent kept running after removal" }
+          if (Test-Path (Join-Path $data "config.json")) { throw "pairing not forgotten" }
+          "Removed device stops cleanly: ok"
+          Get-Content (Join-Path $data "agent.log") -Tail 8
 
       - name: Test install and uninstall
         shell: pwsh
