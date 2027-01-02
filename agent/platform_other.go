@@ -84,3 +84,4 @@ func (c *console) Prompt(s string) string {
 }
 func (c *console) Pause()       {}
 func (c *console) Close() error { return nil }
+func stopOtherAgents(string)    {}

@@ -46,6 +46,8 @@ SetupIconFile=MyPC.ico
 UninstallDisplayIcon={app}\MyPC.exe
 UninstallDisplayName=MyPC
 WizardStyle=modern
+ShowLanguageDialog=no
+DisableStartupPrompt=yes
 WizardSizePercent=100
 Compression=lzma2/max
 SolidCompression=yes
@@ -74,3 +76,17 @@ Filename: "{app}\MyPC.exe"; Parameters: "--uninstall --quiet"; RunOnceId: "Unpai
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{localappdata}\MyPC"
+
+[Code]
+// Stop a running MyPC (any version) before Setup checks for files in use,
+// so it never shows a "close these applications" page.
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  rc: Integer;
+  exe: String;
+begin
+  exe := ExpandConstant('{localappdata}\Programs\MyPC\MyPC.exe');
+  if FileExists(exe) then
+    Exec(exe, '--stop', '', SW_HIDE, ewWaitUntilTerminated, rc);
+  Result := '';
+end;

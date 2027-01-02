@@ -34,11 +34,11 @@ jobs:
         shell: bash
         working-directory: agent
         run: |
-          echo "APP_VERSION=2.1.${{ github.run_number }}" >> "$GITHUB_ENV"
+          echo "APP_VERSION=2.2.${{ github.run_number }}" >> "$GITHUB_ENV"
           # Symbols are kept (no -s -w): stripped Go binaries look more
           # suspicious to antivirus heuristics.
           go build -trimpath -o ../MyPC.exe -ldflags "-H windowsgui \
-            -X main.version=2.1.${{ github.run_number }}-${GITHUB_SHA::7} \
+            -X main.version=2.2.${{ github.run_number }}-${GITHUB_SHA::7} \
             -X main.supabaseURL=${SUPABASE_URL} \
             -X main.supabaseKey=${SUPABASE_PUBLISHABLE_KEY} \
             -X main.siteURL=${SITE_URL}" .
@@ -81,6 +81,14 @@ jobs:
           Start-Sleep 2
           if ((Agents).Count -ne 0) { throw "orphan worker left after supervisor died" }
           "No orphan worker: ok"
+
+          # --stop (what the installer runs first) ends supervisor and worker.
+          Start-Process .\MyPC.exe -ArgumentList "--background"
+          Start-Sleep 3
+          Start-Process .\MyPC.exe -ArgumentList "--stop" -Wait
+          Start-Sleep 1
+          if ((Agents).Count -ne 0) { throw "--stop left $((Agents).Count) agent processes" }
+          "Stop before install: ok"
 
           # 2. Real server, unknown token: treated as a removed device; both exit.
           "{`"supabase_url`":`"$env:SUPABASE_URL`",`"supabase_key`":`"$env:SUPABASE_PUBLISHABLE_KEY`",`"device_id`":`"d`",`"device_name`":`"CI`",`"token`":`"ci-invalid-token`",`"topic`":`"x`"}" |
