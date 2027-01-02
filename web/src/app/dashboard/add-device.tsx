@@ -98,6 +98,10 @@ export function AddDevice({
             <input
               className={inputClass}
               placeholder="Gaming PC, Work laptop…"
+              name="mypc-device-name"
+              autoComplete="off"
+              autoCorrect="off"
+              spellCheck={false}
               value={name}
               maxLength={60}
               onChange={(e) => setName(e.target.value)}

@@ -107,6 +107,21 @@ export function useLiveData() {
     };
   }, [router]);
 
+  // Pairing the same PC again leaves its old entry behind, forever offline.
+  // Remove entries superseded by a newer pairing of the same PC.
+  useEffect(() => {
+    const stale = supersededDevices(devices ?? []);
+    if (!stale.length) return;
+    const ids = stale.map((d) => d.id);
+    getSupabase()
+      .from("devices")
+      .delete()
+      .in("id", ids)
+      .then(({ error }) => {
+        if (!error) setDevices((xs) => (xs ?? []).filter((x) => !ids.includes(x.id)));
+      });
+  }, [devices]);
+
   const send = useCallback(async (deviceId: string, type: CommandType, params: Record<string, unknown> = {}) => {
     const { data, error } = await getSupabase()
       .from("commands")
@@ -148,4 +163,18 @@ export function useNow(intervalMs = 5000) {
     };
   }, [intervalMs]);
   return now;
+}
+
+/** Entries for a PC (same hostname) that a later pairing replaced. */
+export function supersededDevices(devices: Device[]): Device[] {
+  return devices.filter((d) =>
+    devices.some(
+      (newer) =>
+        newer.id !== d.id &&
+        d.hostname != null &&
+        newer.hostname === d.hostname &&
+        newer.created_at > d.created_at &&
+        (!d.last_seen_at || d.last_seen_at <= newer.created_at),
+    ),
+  );
 }
