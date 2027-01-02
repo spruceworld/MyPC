@@ -6,6 +6,7 @@ import { Computer } from "@/components/computer";
 import { InstallApp } from "@/components/install-app";
 import { Logo } from "@/components/logo";
 import { ago, presenceLabel, presenceOf } from "@/lib/presence";
+import { DeleteAccount } from "./delete-account";
 import { AddDevice } from "./add-device";
 import { DeviceDetail } from "./device-detail";
 import { NowContext, StatusMark, primaryButton } from "./ui";
@@ -106,6 +107,16 @@ export function Dashboard() {
             </main>
           </div>
         )}
+
+        <footer className="mt-10 flex flex-wrap items-center justify-center gap-4 text-xs text-muted">
+          <a href="/privacy" className="hover:text-text">
+            Privacy
+          </a>
+          <a href="/terms" className="hover:text-text">
+            Terms
+          </a>
+          <DeleteAccount />
+        </footer>
 
         <AddDevice open={adding} onClose={() => setAdding(false)} devices={list} onPaired={(id) => setSelected(id)} />
       </div>

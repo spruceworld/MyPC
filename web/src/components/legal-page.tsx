@@ -22,7 +22,7 @@ export function LegalPage({ title, updated, children }: { title: string; updated
           <Logo />
         </Link>
       </header>
-      <article className="mt-10 space-y-5 text-[15px] leading-relaxed text-text/90 [&_h2]:mt-8 [&_h2]:text-lg [&_h2]:font-semibold [&_h2]:text-text [&_li]:ml-5 [&_li]:list-disc [&_ul]:space-y-1">
+      <article className="mt-10 space-y-5 text-[15px] leading-relaxed text-text/90 [&_h2]:mt-8 [&_h2]:text-lg [&_h2]:font-semibold [&_h2]:text-text [&_li]:ml-5 [&_li]:list-disc [&_ul]:space-y-1 [&_a]:underline">
         <h1 className="text-3xl font-semibold tracking-tight text-text">{title}</h1>
         <p className="text-sm text-muted">Last updated {updated}</p>
         {children}
