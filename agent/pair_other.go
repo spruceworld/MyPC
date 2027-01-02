@@ -8,6 +8,8 @@ import (
 	"fmt"
 )
 
+var errSetupOpen = errors.New("setup is already open")
+
 // pairInteractive asks for the code in the terminal (development builds).
 func pairInteractive(paths Paths, code string) (Config, error) {
 	cfg, err := serverConfig()

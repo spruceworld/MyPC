@@ -39,10 +39,15 @@ func main() {
 		foreground = flag.Bool("foreground", false, "run the agent in this terminal without installing (for development)")
 		code       = flag.String("code", "", "pairing code (skips the prompt)")
 		worker     = flag.Bool("worker", false, "internal: the supervised agent process")
+		stopAll    = flag.Bool("stop", false, "stop every running MyPC agent (used by the installer)")
 		parent     = flag.Int("parent", 0, "internal: the supervisor's process id")
 	)
 	flag.Parse()
-	interactive = !*background && !*wakePing && !*quiet && !*worker
+	interactive = !*background && !*wakePing && !*quiet && !*worker && !*stopAll
+	if *stopAll {
+		stopOtherAgents("")
+		return
+	}
 
 	// Inside a Microsoft Store (MSIX) package, Windows owns installing,
 	// starting at sign-in and uninstalling; the agent just runs.
@@ -77,6 +82,9 @@ func main() {
 			return
 		}
 		cfg, err = pairInteractive(paths, *code)
+		if errors.Is(err, errSetupOpen) {
+			return // the open window was brought to the front
+		}
 		if err != nil {
 			fatal(err)
 		}

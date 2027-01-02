@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
+	"os"
 	"runtime"
 	"sync"
 	"time"
@@ -58,6 +60,7 @@ const (
 	wmCtlColorStatic = 0x0138
 	wmApp            = 0x8000
 	wmPaired         = wmApp + 1
+	wmStarting       = wmApp + 2
 
 	wsOverlapped  = 0x00000000
 	wsCaption     = 0x00C00000
@@ -176,6 +179,11 @@ func pairInteractive(paths Paths, code string) (Config, error) {
 	if err != nil {
 		return cfg, err
 	}
+	release, ok := oneSetupWindow()
+	if !ok {
+		return cfg, errSetupOpen
+	}
+	defer release()
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 
@@ -197,6 +205,9 @@ func pairInteractive(paths Paths, code string) (Config, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if !w.done {
+		if w.result.Token != "" {
+			return w.result, nil // paired; main makes sure the agent starts
+		}
 		return cfg, errors.New("setup was closed before this PC was connected")
 	}
 	return w.result, nil
@@ -204,6 +215,11 @@ func pairInteractive(paths Paths, code string) (Config, error) {
 
 // showConnected is what opening MyPC again shows: it's running, and as what.
 func showConnected(cfg Config) {
+	release, ok := oneSetupWindow()
+	if !ok {
+		return
+	}
+	defer release()
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	w := &setupWindow{cfg: cfg, scale: 1, result: cfg, done: true, dashboard: true}
@@ -324,6 +340,10 @@ func (w *setupWindow) connect(code string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		res, err := redeem(ctx, w.paths, w.cfg, code)
+		if err == nil && !isPackaged() {
+			procPostMessageW.Call(w.hwnd, wmStarting, 0, 0)
+			err = startAndConfirm(w.paths, res.DeviceID)
+		}
 		w.mu.Lock()
 		w.result, w.err = res, err
 		w.done = err == nil
@@ -346,6 +366,13 @@ func (w *setupWindow) proc(hwnd, msg, wparam, lparam uintptr) uintptr {
 				procDestroyWindow.Call(hwnd)
 				return 0
 			}
+			w.mu.Lock()
+			retry := errors.Is(w.err, errNotStarted)
+			w.mu.Unlock()
+			if retry {
+				w.retryStart()
+				return 0
+			}
 			code := normalizeCode(getText(w.edit))
 			if len(code) != 8 {
 				w.askForCode("The code has 8 letters and numbers, like ABCD-2345.")
@@ -354,15 +381,25 @@ func (w *setupWindow) proc(hwnd, msg, wparam, lparam uintptr) uintptr {
 			w.connect(code)
 		}
 		return 0
+	case wmStarting:
+		setText(w.status, "Connected to your account. Starting MyPC in the background…")
+		return 0
 	case wmPaired:
 		w.mu.Lock()
 		res, err := w.result, w.err
 		w.mu.Unlock()
+		if errors.Is(err, errNotStarted) {
+			setText(w.status, err.Error())
+			setText(w.button, "Try again")
+			enable(w.button, true)
+			return 0
+		}
 		if err != nil {
 			w.askForCode(friendlyError(err))
 			return 0
 		}
 		w.showDone(res.DeviceName)
+		closeSoon(hwnd, 2500*time.Millisecond)
 		return 0
 	case wmCtlColorStatic:
 		// Statics default to a grey dialog background; match the window instead.
@@ -381,4 +418,77 @@ func (w *setupWindow) proc(hwnd, msg, wparam, lparam uintptr) uintptr {
 	}
 	r, _, _ := procDefWindowProcW.Call(hwnd, msg, wparam, lparam)
 	return r
+}
+
+var errNotStarted = errors.New("This PC is paired, but MyPC couldn't start in the background. " +
+	"If your antivirus blocked it, allow MyPC, then press Try again.")
+
+// startAndConfirm starts the background agent and waits until it has
+// reached the server, so setup never says "Connected" for a PC that isn't.
+func startAndConfirm(paths Paths, deviceID string) error {
+	_ = os.Remove(paths.Online)
+	for attempt := 0; attempt < 3; attempt++ {
+		if err := installAndLaunch(paths); err != nil {
+			log.Printf("setup: start agent: %v", err)
+		}
+		for i := 0; i < 40; i++ { // 10 s per attempt
+			if b, err := os.ReadFile(paths.Online); err == nil && string(b) == deviceID {
+				return nil
+			}
+			time.Sleep(250 * time.Millisecond)
+		}
+		log.Printf("setup: agent not online after attempt %d", attempt+1)
+	}
+	return errNotStarted
+}
+
+func (w *setupWindow) retryStart() {
+	enable(w.button, false)
+	setText(w.status, "Starting MyPC in the background…")
+	go func() {
+		w.mu.Lock()
+		res := w.result
+		w.mu.Unlock()
+		err := startAndConfirm(w.paths, res.DeviceID)
+		w.mu.Lock()
+		w.err = err
+		w.done = err == nil
+		w.mu.Unlock()
+		procPostMessageW.Call(w.hwnd, wmPaired, 0, 0)
+	}()
+}
+
+func closeSoon(hwnd uintptr, after time.Duration) {
+	go func() {
+		time.Sleep(after)
+		procPostMessageW.Call(hwnd, wmClose, 0, 0)
+	}()
+}
+
+var (
+	errSetupOpen        = errors.New("setup is already open")
+	procFindWindowW     = user32.NewProc("FindWindowW")
+	procShowWindowAsync = user32.NewProc("ShowWindowAsync")
+)
+
+// oneSetupWindow lets only one MyPC window exist: a second launch brings the
+// first to the front instead of opening another (and pairing twice).
+func oneSetupWindow() (func(), bool) {
+	name, _ := windows.UTF16PtrFromString(`Local\MyPCSetupWindow`)
+	h, err := windows.CreateMutex(nil, false, name)
+	if errors.Is(err, windows.ERROR_ALREADY_EXISTS) {
+		if h != 0 {
+			windows.CloseHandle(h)
+		}
+		if hw, _, _ := procFindWindowW.Call(uintptr(unsafe.Pointer(u16("MyPCSetup"))), 0); hw != 0 {
+			procShowWindowAsync.Call(hw, 9 /*SW_RESTORE*/)
+			procSetForegroundWnd.Call(hw)
+		}
+		return func() {}, false
+	}
+	return func() {
+		if h != 0 {
+			windows.CloseHandle(h)
+		}
+	}, true
 }

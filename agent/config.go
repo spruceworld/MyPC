@@ -30,6 +30,7 @@ type Paths struct {
 	Alive     string // touched by the worker's main loop; the supervisor watches it
 	Crash     string // the worker's crash output
 	LastCrash string // the last crash, reported with the next heartbeat
+	Online    string // written after the first successful heartbeat
 	Binary    string // where the installed agent lives
 }
 
@@ -42,6 +43,7 @@ func pathsIn(dir string) Paths {
 		Alive:     filepath.Join(dir, "alive"),
 		Crash:     filepath.Join(dir, "crash.log"),
 		LastCrash: filepath.Join(dir, "last_crash.txt"),
+		Online:    filepath.Join(dir, "online"),
 		Binary:    filepath.Join(dir, binaryName),
 	}
 }

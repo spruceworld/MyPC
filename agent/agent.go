@@ -40,6 +40,7 @@ type agent struct {
 	wg        sync.WaitGroup
 	rt        *Realtime
 	lastCrash string
+	announced bool
 	// upload is swappable for tests.
 	upload func(ctx context.Context, siteURL, token, commandID string, jpeg []byte) error
 }
@@ -119,6 +120,10 @@ func (a *agent) heartbeat(ctx context.Context, state string) error {
 	if res.DeviceName != "" && res.DeviceName != a.cfg.DeviceName {
 		a.cfg.DeviceName = res.DeviceName
 		_ = saveConfig(a.paths, a.cfg)
+	}
+	if !a.announced && a.paths.Online != "" {
+		// Setup waits for this file: proof the background agent is connected.
+		a.announced = os.WriteFile(a.paths.Online, []byte(a.cfg.DeviceID), 0o600) == nil
 	}
 	return nil
 }
