@@ -5,7 +5,7 @@
   "RT_MANIFEST": {
     "#1": {
       "0409": {
-        "identity": { "name": "MyPC.Agent", "version": "2.2.0.0" },
+        "identity": { "name": "MyPC.Agent", "version": "2.3.0.0" },
         "description": "MyPC agent",
         "minimum-os": "win10",
         "execution-level": "as invoker",
@@ -27,17 +27,17 @@
   "RT_VERSION": {
     "#1": {
       "0000": {
-        "fixed": { "file_version": "2.2.0.0", "product_version": "2.2.0.0" },
+        "fixed": { "file_version": "2.3.0.0", "product_version": "2.3.0.0" },
         "info": {
           "0409": {
             "CompanyName": "Aarit Poddar",
             "FileDescription": "MyPC",
-            "FileVersion": "2.2.0",
+            "FileVersion": "2.3.0",
             "InternalName": "MyPC",
             "LegalCopyright": "© 2027 Aarit Poddar (@iblameaarit)",
             "OriginalFilename": "MyPC.exe",
             "ProductName": "MyPC",
-            "ProductVersion": "2.2.0"
+            "ProductVersion": "2.3.0"
           }
         }
       }

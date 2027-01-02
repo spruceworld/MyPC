@@ -34,11 +34,11 @@ jobs:
         shell: bash
         working-directory: agent
         run: |
-          echo "APP_VERSION=2.2.${{ github.run_number }}" >> "$GITHUB_ENV"
+          echo "APP_VERSION=2.3.${{ github.run_number }}" >> "$GITHUB_ENV"
           # Symbols are kept (no -s -w): stripped Go binaries look more
           # suspicious to antivirus heuristics.
           go build -trimpath -o ../MyPC.exe -ldflags "-H windowsgui \
-            -X main.version=2.2.${{ github.run_number }}-${GITHUB_SHA::7} \
+            -X main.version=2.3.${{ github.run_number }}-${GITHUB_SHA::7} \
             -X main.supabaseURL=${SUPABASE_URL} \
             -X main.supabaseKey=${SUPABASE_PUBLISHABLE_KEY} \
             -X main.siteURL=${SITE_URL}" .
@@ -100,36 +100,65 @@ jobs:
           "Removed device stops cleanly: ok"
           Get-Content (Join-Path $data "agent.log") -Tail 8
 
-      - name: Test install and uninstall
+      - name: Test service install, helper, recovery and uninstall
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
+          function Status {
+            $out = Join-Path $env:RUNNER_TEMP "status.json"
+            Start-Process "C:\Program Files\MyPC\MyPC.exe" -ArgumentList "--status" -Wait -NoNewWindow -RedirectStandardOutput $out
+            Get-Content $out -Raw | ConvertFrom-Json
+          }
+          function WaitFor([scriptblock]$ok, [string]$what) {
+            for ($i = 0; $i -lt 40; $i++) { if (& $ok) { return } ; Start-Sleep -Milliseconds 500 }
+            throw "timed out waiting for: $what"
+          }
+
           $p = Start-Process dist\MyPC-Setup.exe -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait -PassThru
           if ($p.ExitCode) { throw "setup exit $($p.ExitCode)" }
-          $app = Join-Path $env:LOCALAPPDATA "Programs\MyPC\MyPC.exe"
-          if (-not (Test-Path $app)) { throw "MyPC.exe not installed" }
-          $run = (Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run").MyPC
-          if ($run -notlike "*MyPC.exe*--background*") { throw "autostart missing: $run" }
-          $lnk = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\MyPC.lnk"
-          if (-not (Test-Path $lnk)) { throw "Start menu entry missing" }
-          $entry = Get-ChildItem "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall" |
-            Get-ItemProperty | Where-Object DisplayName -eq "MyPC"
-          if (-not $entry) { throw "not listed in Installed apps" }
-          "Installed: $app | autostart: $run | publisher: $($entry.Publisher)"
+          $svc = Get-Service MyPC
+          if ($svc.Status -ne "Running" -or $svc.StartType -ne "Automatic") { throw "service: $($svc.Status) $($svc.StartType)" }
+          "Service installed, automatic, running: ok"
+          $acl = (Get-Acl "$env:ProgramData\MyPC").Access | Where-Object { $_.IdentityReference -match "Users|Everyone|Authenticated" }
+          if ($acl) { throw "data folder readable by ordinary users" }
+          "Token folder locked to SYSTEM and admins: ok"
+          $run = (Get-ItemProperty "HKLM:\Software\Microsoft\Windows\CurrentVersion\Run")."MyPC Helper"
+          if ($run -notlike "*MyPC.exe*--helper*") { throw "helper autostart missing: $run" }
 
-          # Reinstalling over a running copy must replace it, not fail.
-          $agent = Start-Process $app -ArgumentList "--background" -PassThru
-          Start-Sleep 2
+          WaitFor { -not (Status).error } "status over the pipe"
+          $s = Status
+          if ($s.paired) { throw "fresh install should be unpaired" }
+          "Status over the pipe (unpaired): ok"
+
+          Start-Process "C:\Program Files\MyPC\MyPC.exe" -ArgumentList "--helper"
+          WaitFor { (Status).result.signed_in } "session helper to connect"
+          "Session helper connected: ok"
+
+          $old = (Get-CimInstance Win32_Service -Filter "Name='MyPC'").ProcessId
+          Stop-Process -Id $old -Force
+          WaitFor { $n = (Get-CimInstance Win32_Service -Filter "Name='MyPC'"); $n.State -eq "Running" -and $n.ProcessId -ne $old } "service to restart"
+          WaitFor { -not (Status).error } "pipe after service restart"
+          WaitFor { (Status).result.signed_in } "helper to reconnect"
+          "Killed service restarted, helper reconnected: ok"
+
+          $w = Get-CimInstance Win32_Process -Filter "Name='MyPC.exe'" | Where-Object CommandLine -like "*--service-worker*"
+          Stop-Process -Id $w.ProcessId -Force
+          WaitFor { -not (Status).error } "pipe after worker restart"
+          "Killed worker restarted: ok"
+
+          # Reinstall over the running service and helper: no prompts, still running.
           $p = Start-Process dist\MyPC-Setup.exe -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait -PassThru
           if ($p.ExitCode) { throw "reinstall exit $($p.ExitCode)" }
-          "Reinstall over a running agent: ok"
+          if ((Get-Service MyPC).Status -ne "Running") { throw "service not running after reinstall" }
+          "Reinstall over a running service: ok"
 
-          $unins = Join-Path $env:LOCALAPPDATA "Programs\MyPC\unins000.exe"
-          $p = Start-Process $unins -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES" -Wait -PassThru
+          $unins = "C:\Program Files\MyPC\unins000.exe"
+          Start-Process $unins -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES" -Wait
           Start-Sleep 3
-          if (Test-Path $app) { throw "MyPC.exe still present after uninstall" }
-          if ((Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run").MyPC) { throw "autostart left behind" }
-          if (Get-Process MyPC -ErrorAction SilentlyContinue) { throw "agent still running after uninstall" }
+          if (Get-Service MyPC -ErrorAction SilentlyContinue) { throw "service left behind" }
+          if (Test-Path "C:\Program Files\MyPC\MyPC.exe") { throw "files left behind" }
+          if (Test-Path "$env:ProgramData\MyPC") { throw "pairing data left behind" }
+          if (Get-Process MyPC -ErrorAction SilentlyContinue) { throw "MyPC still running after uninstall" }
           "Uninstalled cleanly"
 
       - uses: actions/upload-artifact@v4

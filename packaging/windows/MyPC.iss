@@ -1,4 +1,5 @@
-; MyPC installer (Inno Setup 6). Per-user: no admin rights, no UAC prompt.
+; MyPC installer (Inno Setup 6). Per-machine: one administrator prompt, then
+; MyPC runs as a Windows service from power-on, before anyone signs in.
 ; Built by .github/workflows/windows-installer.yml:
 ;   iscc /DAppVersion=2.0.0 /DSourceExe=..\..\MyPC.exe packaging\windows\MyPC.iss
 
@@ -10,7 +11,7 @@
 #endif
 
 [Setup]
-AppId={{6F1C2B7E-3D4A-4E59-9A7B-1C2D3E4F5A6B}
+AppId={{3B8E1F42-7C6D-4A9B-8E21-5D4C3B2A1F09}
 AppName=MyPC
 AppVersion={#AppVersion}
 AppVerName=MyPC
@@ -23,8 +24,8 @@ VersionInfoProductName=MyPC
 VersionInfoDescription=MyPC Setup
 VersionInfoCompany=Aarit Poddar
 
-PrivilegesRequired=lowest
-DefaultDirName={localappdata}\Programs\MyPC
+PrivilegesRequired=admin
+DefaultDirName={autopf}\MyPC
 UsePreviousAppDir=no
 DisableDirPage=yes
 DisableProgramGroupPage=yes
@@ -62,31 +63,40 @@ Source: "{#SourceExe}"; DestDir: "{app}"; DestName: "MyPC.exe"; Flags: ignorever
 Name: "{userprograms}\MyPC"; Filename: "{app}\MyPC.exe"; Comment: "Control this PC from your phone"
 
 [Registry]
-; Start at sign-in so the phone can always reach this PC.
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "MyPC"; ValueData: """{app}\MyPC.exe"" --background"; Flags: uninsdeletevalue
+; The session helper starts at every user's sign-in and carries out desktop
+; commands (keys, volume, screenshots) for the service.
+Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "MyPC Helper"; ValueData: """{app}\MyPC.exe"" --helper"; Flags: uninsdeletevalue
 
 [Run]
-; Opens the pairing window (or, if already paired, restarts the agent with
-; this version and shows "Connected").
-Filename: "{app}\MyPC.exe"; Flags: nowait skipifsilent
+; Install (or update) and start the service.
+Filename: "{app}\MyPC.exe"; Parameters: "--install-service"; Flags: runhidden waituntilterminated
+; The code box, as the signed-in user (not as administrator). If the PC is
+; already paired it shows "Connected" for a moment instead.
+Filename: "{app}\MyPC.exe"; Flags: nowait skipifsilent runasoriginaluser
 
 [UninstallRun]
-; Stop the agent and forget the pairing before the files are removed.
-Filename: "{app}\MyPC.exe"; Parameters: "--uninstall --quiet"; RunOnceId: "Unpair"; Flags: runhidden waituntilterminated
+; Stop and remove the service, end helpers and forget the pairing.
+Filename: "{app}\MyPC.exe"; Parameters: "--uninstall-service"; RunOnceId: "RemoveService"; Flags: runhidden waituntilterminated
 
 [UninstallDelete]
-Type: filesandordirs; Name: "{localappdata}\MyPC"
+Type: filesandordirs; Name: "{commonappdata}\MyPC"
 
 [Code]
-// Stop a running MyPC (any version) before Setup checks for files in use,
-// so it never shows a "close these applications" page.
+// Before files are replaced: stop MyPC (service and helpers) so Setup never
+// shows a "close these applications" page, and remove the per-user install
+// of MyPC 2.0-2.2, which the service replaces.
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   rc: Integer;
-  exe: String;
+  exe, oldDir: String;
 begin
-  exe := ExpandConstant('{localappdata}\Programs\MyPC\MyPC.exe');
+  exe := ExpandConstant('{app}\MyPC.exe');
   if FileExists(exe) then
     Exec(exe, '--stop', '', SW_HIDE, ewWaitUntilTerminated, rc);
+  oldDir := ExpandConstant('{localappdata}\Programs\MyPC');
+  if FileExists(oldDir + '\MyPC.exe') then
+    Exec(oldDir + '\MyPC.exe', '--stop', '', SW_HIDE, ewWaitUntilTerminated, rc);
+  if FileExists(oldDir + '\unins000.exe') then
+    Exec(oldDir + '\unins000.exe', '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', '', SW_HIDE, ewWaitUntilTerminated, rc);
   Result := '';
 end;
