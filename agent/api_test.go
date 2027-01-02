@@ -39,3 +39,21 @@ func TestAPIErrors(t *testing.T) {
 		t.Fatal("pairing errors must not look like removal")
 	}
 }
+
+func TestFetchServerConfig(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/agent/config" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Write([]byte(`{"supabase_url":"https://abc.supabase.co/","supabase_key":"sb_publishable_x"}`))
+	}))
+	defer srv.Close()
+	u, k, err := fetchServerConfig(srv.URL)
+	if err != nil || u != "https://abc.supabase.co" || k != "sb_publishable_x" {
+		t.Fatalf("got %q %q %v", u, k, err)
+	}
+	if _, _, err := fetchServerConfig(srv.URL + "/nope"); err == nil {
+		t.Fatal("expected an error for a missing endpoint")
+	}
+}
