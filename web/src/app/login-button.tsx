@@ -10,12 +10,20 @@ export function LoginButton() {
   async function signIn() {
     setBusy(true);
     setError(null);
-    const { error } = await getSupabase().auth.signInWithOAuth({
-      provider: "google",
-      options: { redirectTo: `${window.location.origin}/auth/callback` },
-    });
-    if (error) {
-      setError(error.message);
+    // If the browser hasn't left for Google after 8 s, something blocked it.
+    const stuck = setTimeout(() => {
+      setError("Google didn't open. Check your connection and try again.");
+      setBusy(false);
+    }, 8000);
+    try {
+      const { error } = await getSupabase().auth.signInWithOAuth({
+        provider: "google",
+        options: { redirectTo: `${window.location.origin}/auth/callback` },
+      });
+      if (error) throw error;
+    } catch (e) {
+      clearTimeout(stuck);
+      setError(`Sign-in couldn't start: ${e instanceof Error ? e.message : String(e)}`);
       setBusy(false);
     }
   }

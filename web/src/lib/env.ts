@@ -1,6 +1,14 @@
 // Public values are inlined at build time; keep the literal process.env access.
-export const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
-export const SUPABASE_PUBLISHABLE_KEY = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ?? "";
+// Pasted values often carry spaces, quotes, a trailing slash or "/rest/v1";
+// any of these breaks sign-in, so clean them up.
+export const SUPABASE_URL = (process.env.NEXT_PUBLIC_SUPABASE_URL ?? "")
+  .trim()
+  .replace(/^["']|["']$/g, "")
+  .replace(/\/(rest|auth)\/v1\/?$/, "")
+  .replace(/\/+$/, "");
+export const SUPABASE_PUBLISHABLE_KEY = (process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ?? "")
+  .trim()
+  .replace(/^["']|["']$/g, "");
 
 // The installer is published by the "Windows installer" workflow as the latest
 // GitHub Release of this repository.
