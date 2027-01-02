@@ -45,6 +45,9 @@ type DeviceInfo struct {
 	Apps       []AppInfo `json:"apps"`
 	WakeChecks bool      `json:"wake_checks"`
 	User       string    `json:"user,omitempty"`
+	// SignedIn is set by the service build: whether a user is signed in to
+	// Windows (commands that need the desktop only work then).
+	SignedIn *bool `json:"signed_in,omitempty"`
 	// LastCrash is the end of the previous worker's crash output, if any.
 	LastCrash string `json:"last_crash,omitempty"`
 }
