@@ -8,6 +8,7 @@ export type DeviceInfo = {
   apps?: { id: string; name: string }[];
   wake_checks?: boolean;
   last_crash?: string;
+  signed_in?: boolean;
   user?: string;
 };
 

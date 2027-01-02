@@ -93,6 +93,13 @@ export function DeviceDetail({ device, commands, now, onBack, send, rename, remo
         </p>
       )}
 
+      {reachable && info.signed_in === false && (
+        <p className="rounded-lg border border-line px-4 py-3 text-sm text-muted">
+          <span className="font-medium text-text">At the Windows sign-in screen.</span> Shut down, restart and sleep
+          work now. Keys, volume, screenshots and apps work once someone signs in.
+        </p>
+      )}
+
       {!reachable && (
         <p className="rounded-lg border border-warn/40 px-4 py-3 text-sm text-muted">
           <span className="font-medium text-warn">This PC isn&apos;t connected.</span> Power commands wait up to 15

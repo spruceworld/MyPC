@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import type { User } from "@supabase/supabase-js";
 import { getSupabase } from "@/lib/supabase/client";
 import type { Command, CommandType, Device } from "@/lib/types";
+import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from "@/lib/env";
 
 const DEVICE_COLUMNS = "id, user_id, name, platform, hostname, agent_version, state, info, last_seen_at, created_at";
 const COMMAND_COLUMNS = "id, device_id, type, params, status, result, error, created_at, completed_at";
@@ -73,36 +74,53 @@ export function useLiveData() {
         .subscribe();
     }
 
-    supabase.auth.getUser().then(({ data }) => {
+    // The stored session is enough to start loading at once (row level
+    // security guards the data); the server check runs alongside.
+    supabase.auth.getSession().then(({ data }) => {
       if (cancelled) return;
-      if (!data.user) {
+      const u = data.session?.user;
+      if (!u) {
         router.replace("/");
         return;
       }
-      setUser(data.user);
-      load(data.user.id);
+      setUser(u);
+      load(u.id);
+    });
+    supabase.auth.getUser().then(({ data }) => {
+      if (!cancelled && !data.user) router.replace("/");
     });
 
     // Realtime drops while a phone is in the background; catch up on return.
-    const onVisible = () => {
-      if (document.visibilityState !== "visible") return;
-      supabase.auth.getUser().then(({ data }) => {
-        if (!cancelled && data.user) {
-          supabase
-            .from("devices")
-            .select(DEVICE_COLUMNS)
-            .order("created_at")
-            .then((r) => {
-              if (!cancelled && r.data) setDevices(r.data as Device[]);
-            });
-        }
+    const refresh = () => {
+      Promise.all([
+        supabase.from("devices").select(DEVICE_COLUMNS).order("created_at"),
+        supabase.from("commands").select(COMMAND_COLUMNS).order("created_at", { ascending: false }).limit(60),
+      ]).then(([d, c]) => {
+        if (cancelled) return;
+        if (d.data) setDevices(d.data as Device[]);
+        if (c.data) setCommands(c.data as Command[]);
       });
     };
+    const onVisible = () => {
+      if (document.visibilityState === "visible") refresh();
+    };
     document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("online", refresh);
+
+    // Keep the HTTPS connection to Supabase warm while the app is open, so a
+    // press after a pause doesn't pay for a new TLS handshake (3 round trips).
+    const warm = setInterval(() => {
+      if (document.visibilityState !== "visible") return;
+      fetch(`${SUPABASE_URL}/auth/v1/health`, { headers: { apikey: SUPABASE_PUBLISHABLE_KEY } }).catch(
+        () => {},
+      );
+    }, 25_000);
 
     return () => {
       cancelled = true;
+      clearInterval(warm);
       document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("online", refresh);
       if (channel) supabase.removeChannel(channel);
     };
   }, [router]);
