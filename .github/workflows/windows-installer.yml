@@ -16,8 +16,8 @@ permissions:
   contents: write # publish the tested installer as a GitHub Release
 
 env:
-  SUPABASE_URL: ${{ vars.SUPABASE_URL || 'https://zigqyaujkersrytsmhan.supabase.co' }}
-  SUPABASE_PUBLISHABLE_KEY: ${{ vars.SUPABASE_PUBLISHABLE_KEY || 'sb_publishable_q4PNHhTDwhRYARyROlf1Lw_PcGVpmmU' }}
+  SUPABASE_URL: ${{ vars.SUPABASE_URL || 'https://bthnropngocizpczxhqx.supabase.co' }}
+  SUPABASE_PUBLISHABLE_KEY: ${{ vars.SUPABASE_PUBLISHABLE_KEY || 'sb_publishable_wFXbvMSFsf6GbrfG8ZMrMA_qCUyLixA' }}
   SITE_URL: ${{ vars.SITE_URL || 'https://my-pc-brown.vercel.app' }}
 
 jobs:
