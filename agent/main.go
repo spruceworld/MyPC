@@ -5,13 +5,16 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"log"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -41,10 +44,53 @@ func main() {
 		worker     = flag.Bool("worker", false, "internal: the supervised agent process")
 		stopAll    = flag.Bool("stop", false, "stop every running MyPC agent (used by the installer)")
 		parent     = flag.Int("parent", 0, "internal: the supervisor's process id")
+		asService  = flag.Bool("service", false, "internal: run as the Windows service")
+		svcWorker  = flag.Bool("service-worker", false, "internal: the service's worker process")
+		installSvc = flag.Bool("install-service", false, "install and start the MyPC service (run elevated by the installer)")
+		removeSvc  = flag.Bool("uninstall-service", false, "stop and remove the MyPC service (run elevated by the uninstaller)")
+		helper     = flag.Bool("helper", false, "run the session helper (started at sign-in)")
+		statusFlag = flag.Bool("status", false, "print the service's status as JSON")
 	)
 	flag.Parse()
+
+	switch {
+	case *asService:
+		runService()
+		return
+	case *installSvc:
+		if err := installService(); err != nil {
+			fmt.Fprintln(os.Stderr, "install service:", err)
+			os.Exit(1)
+		}
+		return
+	case *removeSvc:
+		_ = uninstallService()
+		return
+	case *statusFlag:
+		r, err := askService(ipcMsg{Op: "status"}, 5*time.Second, 5*time.Second)
+		if err != nil {
+			fmt.Println(`{"error":` + strconvQuote(err.Error()) + `}`)
+			os.Exit(1)
+		}
+		b, _ := json.Marshal(r)
+		fmt.Println(string(b))
+		return
+	case *helper:
+		if p, err := defaultPaths(); err == nil {
+			p.Log = filepath.Join(p.Dir, "helper.log")
+			defer setupLog(p)()
+		}
+		interactive = false
+		runHelper()
+		return
+	case *svcWorker && *worker:
+		interactive = false
+		runServiceWorkerProcess(*parent)
+		return
+	}
 	interactive = !*background && !*wakePing && !*quiet && !*worker && !*stopAll
 	if *stopAll {
+		stopService()
 		stopOtherAgents("")
 		return
 	}
@@ -72,6 +118,15 @@ func main() {
 		return
 	case *wakePing:
 		runWakePing(paths)
+		return
+	}
+
+	if (*background || *wakePing) && !*worker && !store && serviceInstalled() {
+		log.Print("the MyPC service is installed; this per-user agent isn't needed")
+		return
+	}
+	if !*background && !*foreground && !*worker && !store && serviceInstalled() {
+		setupWithService()
 		return
 	}
 
@@ -205,4 +260,64 @@ func fatal(err error) {
 		say("MyPC: " + err.Error())
 	}
 	os.Exit(1)
+}
+
+func strconvQuote(s string) string { return strconv.Quote(s) }
+
+// setupWithService is what opening MyPC does when the service is installed:
+// make sure this session's helper runs, then pair or show "Connected".
+func setupWithService() {
+	ensureHelper()
+	st, err := askService(ipcMsg{Op: "status"}, 20*time.Second, 5*time.Second)
+	if err != nil {
+		fatal(err)
+	}
+	if st.Paired {
+		showConnected(Config{DeviceName: st.Name, SiteURL: strings.TrimRight(siteURL, "/")})
+		return
+	}
+	if _, err := pairThroughService(""); err != nil && !errors.Is(err, errSetupOpen) {
+		log.Printf("setup: %v", err)
+	}
+}
+
+// runServiceWorkerProcess is the SYSTEM worker under the service's
+// supervisor. It runs forever; an unpaired or removed PC waits to be paired.
+func runServiceWorkerProcess(parent int) {
+	paths := servicePaths()
+	defer setupLog(paths)()
+	watchParent(parent)
+	if f, err := os.Create(paths.Crash); err == nil {
+		_ = debug.SetCrashOutput(f, debug.CrashOptions{})
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	for backoff := time.Second; ; backoff = min(backoff*2, 30*time.Second) {
+		start := time.Now()
+		err := func() (err error) {
+			defer func() {
+				if r := recover(); r != nil {
+					err = fmt.Errorf("panic: %v\n%s", r, debug.Stack())
+				}
+			}()
+			return runServiceWorker(ctx, paths)
+		}()
+		switch {
+		case ctx.Err() != nil:
+			return
+		case errors.Is(err, errRemoved):
+			log.Print("this device was removed from its account; waiting to be paired again")
+			_ = removeConfig(paths)
+			os.Exit(exitRemoved)
+		}
+		if time.Since(start) > 5*time.Minute {
+			backoff = time.Second
+		}
+		log.Printf("service worker stopped: %v (restarting in %s)", err, backoff)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(backoff):
+		}
+	}
 }

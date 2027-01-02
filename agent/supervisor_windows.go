@@ -29,7 +29,11 @@ const (
 
 func supervised() bool { return true }
 
-func superviseAgent(paths Paths) {
+func superviseAgent(paths Paths) { superviseWith(paths, nil, false) }
+
+// superviseWith runs workers until stop closes. In service mode an unpaired
+// or removed PC keeps a worker running, waiting to be paired.
+func superviseWith(paths Paths, stop <-chan struct{}, service bool) {
 	self, err := os.Executable()
 	if err != nil {
 		log.Printf("supervisor: %v", err)
@@ -39,29 +43,52 @@ func superviseAgent(paths Paths) {
 	backoff := time.Second
 	for {
 		start := time.Now()
-		code := runWorker(self, paths, job)
-		if code == exitRemoved {
+		code := runWorker(self, paths, job, stop, service)
+		if stopped(stop) {
+			return
+		}
+		if code == exitRemoved && !service {
 			log.Print("supervisor: device removed; stopping")
 			return
 		}
-		if _, err := os.Stat(paths.Config); err != nil {
+		if _, err := os.Stat(paths.Config); err != nil && !service {
 			log.Print("supervisor: no pairing; stopping")
 			return
+		}
+		if code == exitRemoved {
+			backoff = time.Second
 		}
 		if time.Since(start) > time.Minute {
 			backoff = time.Second
 		}
 		log.Printf("supervisor: worker exited (code %d); restarting in %s", code, backoff)
-		time.Sleep(backoff)
+		select {
+		case <-stop:
+			return
+		case <-time.After(backoff):
+		}
 		backoff = min(backoff*2, 30*time.Second)
+	}
+}
+
+func stopped(stop <-chan struct{}) bool {
+	select {
+	case <-stop:
+		return true
+	default:
+		return false
 	}
 }
 
 // runWorker starts one worker and waits for it to end, ending it itself if
 // it stops reporting that its main loop is alive.
-func runWorker(self string, paths Paths, job windows.Handle) int {
+func runWorker(self string, paths Paths, job windows.Handle, stop <-chan struct{}, service bool) int {
 	_ = os.WriteFile(paths.Alive, nil, 0o600)
-	cmd := exec.Command(self, "--worker", "--parent", strconv.Itoa(os.Getpid()))
+	args := []string{"--worker", "--parent", strconv.Itoa(os.Getpid())}
+	if service {
+		args = append(args, "--service-worker")
+	}
+	cmd := exec.Command(self, args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: createNoWindow}
 	if err := cmd.Start(); err != nil {
 		log.Printf("supervisor: start worker: %v", err)
@@ -84,6 +111,9 @@ func runWorker(self string, paths Paths, job windows.Handle) int {
 	last := time.Now().Round(0)
 	for {
 		select {
+		case <-stop:
+			_ = cmd.Process.Kill()
+			return <-done
 		case code := <-done:
 			if code != 0 && code != exitRemoved {
 				recordCrash(paths, code)

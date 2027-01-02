@@ -41,6 +41,8 @@ type agent struct {
 	rt        *Realtime
 	lastCrash string
 	announced bool
+	onOnline  func()        // called after the first successful heartbeat
+	hbNow     chan struct{} // asks the main loop for an immediate heartbeat
 	// upload is swappable for tests.
 	upload func(ctx context.Context, siteURL, token, commandID string, jpeg []byte) error
 }
@@ -57,6 +59,16 @@ func newAgent(cfg Config, paths Paths, plat Platform) *agent {
 		key:    tokenKey(cfg.Token),
 		seen:   map[string]time.Time{},
 		upload: UploadScreenshot,
+		hbNow:  make(chan struct{}, 1),
+	}
+}
+
+// heartbeatSoon asks for a heartbeat now (for example when a user signs in),
+// so the dashboard updates without waiting for the next tick.
+func (a *agent) heartbeatSoon() {
+	select {
+	case a.hbNow <- struct{}{}:
+	default:
 	}
 }
 
@@ -121,6 +133,9 @@ func (a *agent) heartbeat(ctx context.Context, state string) error {
 		a.cfg.DeviceName = res.DeviceName
 		_ = saveConfig(a.paths, a.cfg)
 	}
+	if a.onOnline != nil {
+		a.onOnline()
+	}
 	if !a.announced && a.paths.Online != "" {
 		// Setup waits for this file: proof the background agent is connected.
 		a.announced = os.WriteFile(a.paths.Online, []byte(a.cfg.DeviceID), 0o600) == nil
@@ -174,6 +189,10 @@ func (a *agent) run(ctx context.Context) error {
 			}
 		case <-poll.C:
 			a.poke()
+		case <-a.hbNow:
+			if err := a.heartbeat(ctx, "online"); errors.Is(err, errRemoved) {
+				return err
+			}
 		case <-hb.C:
 			if err := a.heartbeat(ctx, "online"); errors.Is(err, errRemoved) {
 				return err

@@ -9,6 +9,7 @@ import (
 	"log"
 	"os"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 	"unsafe"
@@ -123,6 +124,7 @@ type setupWindow struct {
 	hwnd, status, edit, button uintptr
 	mutedSet                   map[uintptr]bool // statics drawn in grey
 	dashboard                  bool             // the button opens the dashboard
+	viaService                 bool             // pair through the MyPC service
 
 	mu     sync.Mutex
 	result Config
@@ -175,9 +177,22 @@ func show(h uintptr, on bool) {
 // pairInteractive shows the setup window and returns once the PC is paired
 // (or the window is closed).
 func pairInteractive(paths Paths, code string) (Config, error) {
-	cfg, err := serverConfig()
-	if err != nil {
-		return cfg, err
+	return pairWindow(paths, code, false)
+}
+
+// pairThroughService is setup when the MyPC service is installed: the code
+// goes to the service, which holds the pairing.
+func pairThroughService(code string) (Config, error) {
+	return pairWindow(Paths{}, code, true)
+}
+
+func pairWindow(paths Paths, code string, viaService bool) (Config, error) {
+	cfg := Config{SiteURL: strings.TrimRight(siteURL, "/")}
+	if !viaService {
+		var err error
+		if cfg, err = serverConfig(); err != nil {
+			return cfg, err
+		}
 	}
 	release, ok := oneSetupWindow()
 	if !ok {
@@ -187,7 +202,7 @@ func pairInteractive(paths Paths, code string) (Config, error) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 
-	w := &setupWindow{paths: paths, cfg: cfg, scale: 1}
+	w := &setupWindow{paths: paths, cfg: cfg, scale: 1, viaService: viaService}
 	if r, _, _ := procGetDpiForSystem.Call(); r != 0 {
 		w.scale = float64(r) / 96
 	}
@@ -339,8 +354,14 @@ func (w *setupWindow) connect(code string) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		res, err := redeem(ctx, w.paths, w.cfg, code)
-		if err == nil && !isPackaged() {
+		var res Config
+		var err error
+		if w.viaService {
+			res, err = w.pairViaService(code)
+		} else {
+			res, err = redeem(ctx, w.paths, w.cfg, code)
+		}
+		if err == nil && !isPackaged() && !w.viaService {
 			procPostMessageW.Call(w.hwnd, wmStarting, 0, 0)
 			err = startAndConfirm(w.paths, res.DeviceID)
 		}
@@ -491,4 +512,18 @@ func oneSetupWindow() (func(), bool) {
 			windows.CloseHandle(h)
 		}
 	}, true
+}
+
+func (w *setupWindow) pairViaService(code string) (Config, error) {
+	r, err := askService(ipcMsg{Op: "pair", Code: code}, 10*time.Second, 40*time.Second)
+	if err != nil {
+		return Config{}, err
+	}
+	if !r.OK {
+		return Config{}, errors.New(r.Error)
+	}
+	if !r.Online {
+		return Config{}, errors.New("This PC is paired but couldn't reach the internet yet. Check the connection; MyPC keeps trying on its own.")
+	}
+	return Config{DeviceName: r.Name, SiteURL: w.cfg.SiteURL}, nil
 }
